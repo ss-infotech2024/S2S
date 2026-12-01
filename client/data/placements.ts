@@ -27,7 +27,7 @@ export const individualPlacements: IndividualPlacement[] = [
   { id: 13, name: "Tanmay Agnihotri", company: "IDFC FIRST Bank", lpa: 12 },
   { id: 14, name: "Jayesh Chakole", company: "Oracle", lpa: 12 },
   { id: 7, name: "Samiksha Tamboli", company: "NuSummit Technologies", lpa: 10 },
-  { id: 11, name: "Prajakta Dhengre", company: "PwC", lpa: 9 },
+  { id: 11, name: "Prajakta Dengre", company: "PwC", lpa: 9 },
   { id: 12, name: "Mrunal Umredkar", company: "Capgemini", lpa: 6.5 },
   { id: 5, name: "Nehal Mane", company: "HCLTech", lpa: 4.5 },
   { id: 8, name: "Riya Chauhan", company: "Tech Mahindra", lpa: 4.5 },
@@ -45,15 +45,26 @@ export const individualPlacements: IndividualPlacement[] = [
 export const combinedPlacements: CombinedPlacement[] = [
   { id: 1, students: ["Shravni Thete", "Nihal Bansod", "Dev Paliya", "Atharva Wankhede"] },
   { id: 2, students: ["Nehal Mane", "Kaushik Morya", "Samiksha Tamboli", "Riya Chauhan"] },
-  { id: 3, students: ["Minal Gharde", "Kaushik Morya", "Prajakta Dhengre", "Mrunal Umredkar"] },
+  { id: 3, students: ["Minal Gharde", "Kaushik Morya", "Prajakta Dengre", "Mrunal Umredkar"] },
   { id: 4, students: ["Tanmay Agnihotri", "Jayesh Chakole", "Vedhai Satpute", "Kunal Farkade"] },
 ];
 
-export const individualImage = (id: number) => ({
-  sm: `${P}/optimized/${id}-sm.webp`,
-  md: `${P}/optimized/${id}-md.webp`,
-  original: `${P}/${id}.png`,
-});
+/**
+ * Bump a banner's number here whenever its PNG is replaced (and its WebP copies
+ * regenerated), so browsers and CDNs fetch the new file instead of a cached one.
+ */
+const bannerVersion: Record<number, number> = {
+  11: 2, // banner re-designed on 2026-12-01
+};
+
+export const individualImage = (id: number) => {
+  const v = bannerVersion[id] ? `?v=${bannerVersion[id]}` : "";
+  return {
+    sm: `${P}/optimized/${id}-sm.webp${v}`,
+    md: `${P}/optimized/${id}-md.webp${v}`,
+    original: `${P}/${id}.png${v}`,
+  };
+};
 
 export const combinedImage = (id: number) => ({
   sm: `${P}/optimized/landscape-${id}-sm.webp`,

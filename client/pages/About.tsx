@@ -504,7 +504,7 @@ const contactCards = [
     label: "Call Us",
     links: [
       { text: "9399345989", href: "tel:+919399345989" },
-      { text: "8446691425", href: "tel:+918446691425" },
+      { text: "7720846048", href: "tel:+917720846048" },
     ],
     chip: "from-violet-500 to-purple-600",
   },

@@ -94,7 +94,7 @@ export default function Footer() {
               <Phone className="mt-0.5 h-4 w-4 shrink-0 text-fuchsia-300" aria-hidden="true" />
               <span>
                 <a href="tel:+919399345989" className={linkClass}>9399345989</a>,{" "}
-                <a href="tel:+918446691425" className={linkClass}>8446691425</a>
+                <a href="tel:+917720846048" className={linkClass}>7720846048</a>
               </span>
             </li>
             <li className="flex gap-2.5">

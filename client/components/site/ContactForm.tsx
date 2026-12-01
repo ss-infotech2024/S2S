@@ -24,7 +24,7 @@ const CONTACT_INFO = [
   {
     icon: PhoneIcon,
     label: "Call Us",
-    value: "9399345989, 8446691425",
+    value: "9399345989, 7720846048",
     chip: "from-secondary to-violet-500",
   },
   {

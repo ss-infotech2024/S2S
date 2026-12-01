@@ -1,6 +1,6 @@
 // components/site/TopCourses.tsx — "Industry-ready learning paths" on the home page
-import { useRef, useState, type MouseEvent } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { Link, useLocation } from "react-router-dom";
 import { motion } from "framer-motion";
 import {
   ArrowRight,
@@ -49,6 +49,14 @@ export default function TopCourses({ showViewAllButton = true, limit = 3 }: TopC
     setOpen(true);
   };
 
+  // Deep links such as /#path-servicenow (used by the hero) open that path's panel
+  const { hash, key } = useLocation();
+  useEffect(() => {
+    const id = hash.match(/^#path-(.+)$/)?.[1];
+    const path = learningPaths.find((p) => p.id === id);
+    if (path) openPanel(path, "overview");
+  }, [hash, key]);
+
   return (
     <section id="courses" aria-labelledby="paths-heading" className="relative overflow-hidden bg-white py-14 md:py-16">
       {/* Faint tech grid + drifting glows */}
@@ -82,7 +90,8 @@ export default function TopCourses({ showViewAllButton = true, limit = 3 }: TopC
           {learningPaths.slice(0, limit).map((path) => (
             <StaggerItem
               key={path.id}
-              className="h-full md:last:col-span-2 md:last:mx-auto md:last:w-1/2 lg:last:col-span-1 lg:last:w-auto"
+              id={`path-${path.id}`}
+              className="h-full scroll-mt-24 md:last:col-span-2 md:last:mx-auto md:last:w-1/2 lg:last:col-span-1 lg:last:w-auto"
             >
               <PathCard path={path} onOpen={openPanel} />
             </StaggerItem>

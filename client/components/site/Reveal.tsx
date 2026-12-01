@@ -58,9 +58,9 @@ export function Stagger({ children, className }: { children: ReactNode; classNam
   );
 }
 
-export function StaggerItem({ children, className }: { children: ReactNode; className?: string }) {
+export function StaggerItem({ children, className, id }: { children: ReactNode; className?: string; id?: string }) {
   return (
-    <motion.div className={cn(className)} variants={item}>
+    <motion.div id={id} className={cn(className)} variants={item}>
       {children}
     </motion.div>
   );
