@@ -1,252 +1,429 @@
-// components/site/TopCourses.tsx
-import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+// components/site/TopCourses.tsx — "Industry-ready learning paths" on the home page
+import { useRef, useState, type MouseEvent } from "react";
+import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
-import { fadeInUp, stagger } from "@/lib/animations";
 import {
-  SparklesIcon,
-  BriefcaseIcon,
-  AcademicCapIcon,
-  ChartBarIcon,
-  ArrowRightIcon,
-  EyeIcon,
-} from "@heroicons/react/24/outline";
-
-interface Course {
-  id: string; // must match an id in client/data/courses.ts → opens /courses/:id
-  title: string;
-  description: string;
-  duration: string;
-  level: string;
-  icon: React.ComponentType<{ className?: string }>;
-  color: string;
-  features: string[];
-}
+  ArrowRight,
+  BookOpenCheck,
+  BriefcaseBusiness,
+  Check,
+  Database,
+  FolderGit2,
+  Headset,
+  Layers,
+  Lightbulb,
+  Workflow,
+  type LucideIcon,
+} from "lucide-react";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { courses } from "@/data/courses";
+import { learningPaths, type LearningPath, type LearningPathId } from "@/data/learningPaths";
+import { cn } from "@/lib/utils";
+import SectionHeading from "./SectionHeading";
+import LearningPathArt from "./LearningPathArt";
+import { Reveal, Stagger, StaggerItem } from "./Reveal";
 
 interface TopCoursesProps {
   showViewAllButton?: boolean;
   limit?: number;
 }
 
-/**
- * "Explore Course" pill: hover keeps the existing arrow cross-fade. A click
- * additionally fires a one-shot rocket-launch sequence on the arrow —
- * ignition burst, tilt, accelerating diagonal ascent and fade-out — then the
- * replacement arrow eases back into the slot instead of just snapping back.
- */
-function ExploreCourseButton({ courseId }: { courseId: string }) {
-  const [phase, setPhase] = useState<"idle" | "launch" | "reenter">("idle");
+type PanelTab = "overview" | "curriculum" | "projects" | "careers";
 
-  const launch = () => {
-    setPhase("launch");
-    window.setTimeout(() => setPhase("reenter"), 520);
-    window.setTimeout(() => setPhase("idle"), 520 + 300);
+const icons: Record<LearningPathId, LucideIcon> = {
+  servicenow: Headset,
+  n8n: Workflow,
+  databricks: Database,
+};
+
+export default function TopCourses({ showViewAllButton = true, limit = 3 }: TopCoursesProps) {
+  // `selected` outlives `open` so the panel keeps its content while it slides out
+  const [selected, setSelected] = useState<LearningPath | null>(null);
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<PanelTab>("overview");
+
+  const openPanel = (path: LearningPath, startTab: PanelTab) => {
+    setSelected(path);
+    setTab(startTab);
+    setOpen(true);
   };
 
   return (
-    <Link
-      to={`/courses/${courseId}`}
-      onClick={(e) => {
-        e.stopPropagation();
-        launch();
-      }}
-      className="group/btn inline-flex items-center gap-2 rounded-full border border-gray-200 bg-white px-6 py-2.5 text-sm font-semibold text-gray-900 shadow-sm transition-all duration-300 ease-out hover:-translate-y-0.5 hover:border-violet-300 hover:bg-violet-600 hover:text-white hover:shadow-lg hover:shadow-violet-600/25 active:translate-y-0 active:scale-95 active:duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 focus-visible:ring-offset-2"
-    >
-      Explore Course
-      <span className="relative flex h-4 w-4 items-center justify-center overflow-visible">
-        {/* Ignition burst, only present during liftoff */}
-        {phase === "launch" && (
-          <span
-            aria-hidden="true"
-            className="animate-rocket-thrust absolute h-2.5 w-2.5 rounded-full bg-current opacity-70"
-          />
-        )}
+    <section id="courses" aria-labelledby="paths-heading" className="relative overflow-hidden bg-white py-14 md:py-16">
+      {/* Faint tech grid + drifting glows */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 opacity-[0.35]"
+        style={{
+          backgroundImage:
+            "linear-gradient(to right, rgb(124 58 237 / 0.07) 1px, transparent 1px), linear-gradient(to bottom, rgb(124 58 237 / 0.07) 1px, transparent 1px)",
+          backgroundSize: "40px 40px",
+          maskImage: "radial-gradient(ellipse 70% 55% at 50% 35%, #000 20%, transparent 75%)",
+          WebkitMaskImage: "radial-gradient(ellipse 70% 55% at 50% 35%, #000 20%, transparent 75%)",
+        }}
+      />
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+        <div className="bg-glow absolute -left-24 top-16 h-72 w-72 rounded-full bg-emerald-200/30 blur-3xl" />
+        <div className="bg-glow bg-glow-delay absolute -right-24 top-40 h-72 w-72 rounded-full bg-sky-200/35 blur-3xl" />
+      </div>
 
-        {phase === "idle" ? (
-          <>
-            {/* Resting arrow: hover cross-fade, as before */}
-            <ArrowRightIcon className="absolute h-4 w-4 transition-all duration-300 ease-out group-hover/btn:translate-x-5 group-hover/btn:opacity-0" />
-            <ArrowRightIcon className="absolute h-4 w-4 -translate-x-5 opacity-0 transition-all duration-300 ease-out group-hover/btn:translate-x-0 group-hover/btn:opacity-100" />
-          </>
-        ) : (
-          <ArrowRightIcon
-            key={phase}
-            className={
-              phase === "launch"
-                ? "absolute h-4 w-4 animate-rocket-launch"
-                : "absolute h-4 w-4 animate-rocket-reenter"
-            }
-          />
-        )}
-      </span>
-    </Link>
+      <div className="container relative max-w-6xl">
+        <SectionHeading
+          id="paths-heading"
+          eyebrow="Featured Learning Paths"
+          icon={Layers}
+          title="Industry-ready"
+          accent="learning paths"
+          lead="Three in-demand platforms, each taught hands-on — from the fundamentals to the kind of projects you'll be asked about in interviews."
+        />
+
+        <Stagger className="grid gap-5 md:grid-cols-2 lg:grid-cols-3 lg:gap-6">
+          {learningPaths.slice(0, limit).map((path) => (
+            <StaggerItem
+              key={path.id}
+              className="h-full md:last:col-span-2 md:last:mx-auto md:last:w-1/2 lg:last:col-span-1 lg:last:w-auto"
+            >
+              <PathCard path={path} onOpen={openPanel} />
+            </StaggerItem>
+          ))}
+        </Stagger>
+
+        {/* Every program we teach, straight from the course catalogue */}
+        <Reveal className="mt-10 rounded-2xl border border-border bg-slate-50/80 p-5 backdrop-blur-sm sm:p-6">
+          <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+            <div>
+              <h3 className="font-semibold text-foreground">Technologies we teach</h3>
+              <p className="text-sm text-muted-foreground">{courses.length} programs across development, data, cloud and more.</p>
+            </div>
+            {showViewAllButton && (
+              <Link to="/courses" className="btn-primary shrink-0">
+                View all programs <ArrowRight className="h-4 w-4" />
+              </Link>
+            )}
+          </div>
+          <ul className="mt-4 flex flex-wrap gap-2">
+            {courses.map((c) => (
+              <li key={c.id}>
+                <Link
+                  to={`/courses/${c.id}`}
+                  className="inline-flex items-center gap-2 rounded-full border border-border bg-white px-3 py-1.5 text-xs font-medium text-foreground/80 transition duration-200 hover:-translate-y-0.5 hover:border-primary/40 hover:text-primary sm:text-sm"
+                >
+                  {c.title}
+                  <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{c.category}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Reveal>
+      </div>
+
+      <PathPanel path={selected} open={open} onOpenChange={setOpen} tab={tab} onTabChange={setTab} />
+    </section>
   );
 }
 
-export default function TopCourses({
-  showViewAllButton = true,
-  limit = 3,
-}: TopCoursesProps) {
-  const navigate = useNavigate();
+function PathCard({ path, onOpen }: { path: LearningPath; onOpen: (p: LearningPath, tab: PanelTab) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const Icon = icons[path.id];
 
-  const featuredCourses: Course[] = [
-    {
-      id: "python-dsa",
-      title: "Python + DSA",
-      description: "Master Python programming with advanced Data Structures and Algorithms",
-      duration: "12 weeks",
-      level: "Beginner to Advanced",
-      icon: SparklesIcon,
-      color: "from-orange-500 to-rose-500",
-      features: ["Live Sessions", "100+ Problems", "Interview Prep"],
-    },
-    {
-      id: "databricks",
-      title: "Databricks",
-      description: "Become an expert in big data processing and analytics",
-      duration: "10 weeks",
-      level: "Intermediate",
-      icon: ChartBarIcon,
-      color: "from-blue-500 to-cyan-500",
-      features: ["Real Projects", "Cloud Integration", "Certification"],
-    },
-    {
-      id: "data-analytics",
-      title: "Data Analytics",
-      description: "Data-driven analysis and machine learning applications",
-      duration: "14 weeks",
-      level: "Advanced",
-      icon: AcademicCapIcon,
-      color: "from-violet-500 to-fuchsia-500",
-      features: ["ML Models", "Data Visualization", "Industry Projects"],
-    },
-  ];
-
-  const displayedCourses = featuredCourses.slice(0, limit);
+  // Cursor-following spotlight, driven by CSS variables (no re-render)
+  const onMove = (e: MouseEvent<HTMLDivElement>) => {
+    const el = ref.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    el.style.setProperty("--mx", `${e.clientX - r.left}px`);
+    el.style.setProperty("--my", `${e.clientY - r.top}px`);
+  };
 
   return (
-    <section id="courses" className="relative py-16 bg-white overflow-hidden">
-      {/* Ambient background accents — subtle, keeps section from feeling flat */}
-      <div className="pointer-events-none absolute -top-24 -left-24 h-72 w-72 rounded-full bg-violet-100/60 blur-3xl" />
-      <div className="pointer-events-none absolute -bottom-24 -right-24 h-72 w-72 rounded-full bg-fuchsia-100/50 blur-3xl" />
-
-      <div className="container relative mx-auto px-6">
-        {/* Section Header */}
-        <motion.div
-          initial={{ opacity: 0, y: 30 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          transition={{ duration: 0.8 }}
-          className="mx-auto max-w-3xl text-center mb-12"
-        >
-          <div className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-gradient-to-r from-violet-100 to-fuchsia-100 border border-violet-200 mb-6">
-            <BriefcaseIcon className="w-5 h-5 text-violet-600" />
-            <span className="text-sm font-semibold tracking-wide text-violet-700">
-              INDUSTRY-READY LEARNING PATHS
-            </span>
-          </div>
-
-          <h2 className="text-4xl md:text-5xl font-bold tracking-tight text-gray-900">
-            Top Trending Courses
-          </h2>
-          <p className="mt-5 text-lg text-gray-600 max-w-2xl mx-auto">
-            Industry-relevant programs crafted with experts to fast-track your career in tech.
-          </p>
-        </motion.div>
-
-        {/* Courses Grid — compact cards, width-capped so they stay small on wide screens */}
-        <motion.div
-          variants={stagger}
-          initial="hidden"
-          whileInView="show"
-          viewport={{ once: true, margin: "-80px" }}
-          className="mx-auto grid max-w-6xl gap-8 md:grid-cols-2 lg:grid-cols-3"
-        >
-          {displayedCourses.map((course, i) => (
-            <motion.div
-              key={course.id}
-              variants={fadeInUp(i * 0.08)}
-              whileHover={{ y: -8 }}
-              transition={{ type: "spring", stiffness: 300, damping: 22 }}
-              onClick={() => navigate(`/courses/${course.id}`)}
-              className="group relative bg-white rounded-2xl overflow-hidden border border-gray-100 shadow-sm hover:shadow-lg hover:shadow-violet-900/10 hover:border-violet-200/70 transition-[box-shadow,border-color] duration-300 cursor-pointer flex flex-col h-full"
-            >
-              {/* Soft gradient wash that fades in on hover, sits above the surface, below the content */}
-              <div
-                className={`pointer-events-none absolute inset-0 bg-gradient-to-br ${course.color} opacity-0 group-hover:opacity-[0.04] transition-opacity duration-300`}
-              />
-
-              {/* Top Gradient Accent */}
-              <div className={`h-1.5 bg-gradient-to-r ${course.color} w-full`} />
-
-              <div className="relative p-6 flex-1 flex flex-col">
-                {/* Icon + Level badge row */}
-                <div className="flex items-start justify-between mb-5">
-                  <div
-                    className={`inline-flex p-3 rounded-2xl bg-gradient-to-br ${course.color} text-white shadow-md w-fit transition-transform duration-300 ease-out group-hover:scale-110 group-hover:-rotate-3`}
-                  >
-                    <course.icon className="w-6 h-6" />
-                  </div>
-                  <span className="px-2.5 py-1 text-[0.65rem] font-semibold uppercase tracking-widest text-gray-500 bg-gray-50 border border-gray-100 rounded-full">
-                    {course.level}
-                  </span>
-                </div>
-
-                <h3 className="text-xl font-semibold text-gray-900 tracking-tight mb-2.5 transition-colors group-hover:text-violet-700">
-                  {course.title}
-                </h3>
-
-                <p className="text-sm text-gray-600 leading-relaxed flex-1">
-                  {course.description}
-                </p>
-
-                {/* Duration */}
-                <div className="mt-6 pt-5 border-t border-gray-100 flex items-center gap-2 text-sm">
-                  <span className="text-gray-500 text-[0.68rem] font-medium tracking-widest">DURATION</span>
-                  <span className="h-1 w-1 rounded-full bg-gray-300" />
-                  <span className="font-semibold text-gray-900">{course.duration}</span>
-                </div>
-
-                {/* Features */}
-                <div className="mt-4 flex flex-wrap gap-1.5">
-                  {course.features.map((feature) => (
-                    <span
-                      key={feature}
-                      className="px-2.5 py-1 text-xs font-medium bg-gray-50 text-gray-700 border border-gray-100 rounded-full transition-colors duration-300 group-hover:bg-violet-50 group-hover:text-violet-700 group-hover:border-violet-100"
-                    >
-                      {feature}
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              {/* CTA Footer — centered pill button, still a real link so keyboard/middle-click/"open in new tab" all work */}
-              <div className="relative flex justify-center border-t border-gray-100 bg-gray-50/80 py-6 transition-colors duration-300 group-hover:bg-gradient-to-r group-hover:from-violet-50 group-hover:to-fuchsia-50">
-                <ExploreCourseButton courseId={course.id} />
-              </div>
-            </motion.div>
-          ))}
-        </motion.div>
-
-        {/* View All Button */}
-        {showViewAllButton && (
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
-            transition={{ delay: 0.4 }}
-            className="flex justify-center mt-10"
-          >
-            <Link
-              to="/courses"
-              className="group inline-flex items-center gap-3 px-10 py-4 bg-gray-900 hover:bg-black text-white font-semibold rounded-2xl transition-all duration-300 shadow-lg shadow-gray-900/20 hover:shadow-xl hover:shadow-gray-900/30 hover:-translate-y-0.5"
-            >
-              View All Courses
-              <EyeIcon className="w-5 h-5 group-hover:scale-110 transition-transform" />
-            </Link>
-          </motion.div>
+    <div
+      ref={ref}
+      onMouseMove={onMove}
+      className="group relative h-full rounded-2xl bg-slate-200/80 p-px shadow-sm transition-shadow duration-500 hover:shadow-xl hover:shadow-slate-900/10"
+    >
+      {/* Gradient border that fades in on hover */}
+      <div
+        aria-hidden="true"
+        className={cn(
+          "absolute inset-0 rounded-2xl bg-gradient-to-br opacity-0 transition-opacity duration-500 group-hover:opacity-100",
+          path.theme.gradient,
         )}
-      </div>
-    </section>
+      />
+
+      <article className="relative flex h-full flex-col overflow-hidden rounded-[15px] bg-white">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-10 opacity-0 transition-opacity duration-300 group-hover:opacity-100"
+          style={{ background: `radial-gradient(320px circle at var(--mx, 50%) var(--my, 0%), ${path.theme.glow}, transparent 70%)` }}
+        />
+
+        {/* Banner */}
+        <div className={cn("relative h-28 bg-gradient-to-br", path.theme.gradient)}>
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 opacity-20"
+            style={{ backgroundImage: "radial-gradient(#fff 1px, transparent 1px)", backgroundSize: "14px 14px" }}
+          />
+          <LearningPathArt
+            id={path.id}
+            className="absolute inset-0 h-full w-full p-3 transition-transform duration-700 ease-out group-hover:scale-[1.04]"
+          />
+          <motion.span
+            initial={{ scale: 0.6, rotate: -12, opacity: 0 }}
+            whileInView={{ scale: 1, rotate: 0, opacity: 1 }}
+            viewport={{ once: true }}
+            transition={{ type: "spring", stiffness: 260, damping: 18, delay: 0.25 }}
+            className="absolute -bottom-6 left-5 z-20 flex h-12 w-12 items-center justify-center rounded-xl bg-white shadow-lg shadow-slate-900/15 ring-1 ring-slate-100"
+          >
+            <Icon
+              className={cn("h-6 w-6 transition-transform duration-500 group-hover:-rotate-6 group-hover:scale-110", path.theme.text)}
+              aria-hidden="true"
+            />
+          </motion.span>
+        </div>
+
+        <div className="relative z-20 flex flex-1 flex-col p-5 pt-9">
+          <h3 className="text-lg font-bold tracking-tight text-foreground">{path.name}</h3>
+          <p className={cn("text-xs font-semibold", path.theme.text)}>{path.tagline}</p>
+          <p className="mt-2.5 text-sm leading-relaxed text-muted-foreground">{path.intro}</p>
+
+          <p className="mt-4 text-[11px] font-semibold uppercase tracking-wider text-foreground/60">Key skills</p>
+          <ul className="mt-2 flex flex-wrap gap-1.5">
+            {path.keySkills.map((s) => (
+              <li key={s} className={cn("rounded-full border px-2.5 py-1 text-[11px] font-medium", path.theme.soft)}>
+                {s}
+              </li>
+            ))}
+          </ul>
+
+          <p className="mt-4 text-[11px] font-semibold uppercase tracking-wider text-foreground/60">Career roles</p>
+          <ul className="mt-1.5 space-y-1">
+            {path.roles.map((r) => (
+              <li key={r.title} className="flex items-center gap-2 text-sm text-foreground/80">
+                <BriefcaseBusiness className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                {r.title}
+              </li>
+            ))}
+          </ul>
+
+          <div className="mt-auto grid grid-cols-2 gap-2 pt-5">
+            <button
+              type="button"
+              onClick={() => onOpen(path, "overview")}
+              aria-label={`Learn more about the ${path.name} learning path`}
+              className={cn(
+                "inline-flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-gradient-to-r px-2 text-[13px] font-semibold text-white shadow-md transition duration-200 hover:-translate-y-0.5 hover:shadow-lg active:translate-y-0 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2",
+                path.theme.gradient,
+              )}
+            >
+              Learn More
+              <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpen(path, "curriculum")}
+              aria-label={`Explore the ${path.name} curriculum`}
+              className="inline-flex h-10 items-center justify-center whitespace-nowrap rounded-xl border border-border bg-white px-2 text-[13px] font-semibold text-foreground transition duration-200 hover:-translate-y-0.5 hover:border-foreground/25 active:translate-y-0 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+            >
+              Explore Curriculum
+            </button>
+          </div>
+        </div>
+      </article>
+    </div>
+  );
+}
+
+const tabs: { value: PanelTab; label: string; icon: LucideIcon }[] = [
+  { value: "overview", label: "Overview", icon: Lightbulb },
+  { value: "curriculum", label: "Curriculum", icon: BookOpenCheck },
+  { value: "projects", label: "Projects", icon: FolderGit2 },
+  { value: "careers", label: "Careers", icon: BriefcaseBusiness },
+];
+
+const tabMotion = {
+  initial: { opacity: 0, y: 12 },
+  animate: { opacity: 1, y: 0 },
+  transition: { duration: 0.3, ease: [0.22, 1, 0.36, 1] },
+} as const;
+
+/** Sliding details panel with the full learning path. */
+function PathPanel({
+  path,
+  open,
+  onOpenChange,
+  tab,
+  onTabChange,
+}: {
+  path: LearningPath | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  tab: PanelTab;
+  onTabChange: (t: PanelTab) => void;
+}) {
+  if (!path) return null;
+  const Icon = icons[path.id];
+  const topicCount = path.curriculum.reduce((n, m) => n + m.topics.length, 0);
+
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent
+        side="right"
+        className="flex w-full flex-col gap-0 border-l-0 p-0 sm:max-w-xl [&>button]:rounded-full [&>button]:bg-white/20 [&>button]:p-1.5 [&>button]:text-white [&>button]:opacity-100 [&>button]:hover:bg-white/30"
+      >
+        {/* Header */}
+        <div className={cn("relative shrink-0 overflow-hidden bg-gradient-to-br px-6 pb-5 pt-7 text-white", path.theme.gradient)}>
+          <LearningPathArt id={path.id} className="pointer-events-none absolute -right-8 top-0 h-32 w-80 opacity-30" />
+          <div className="relative flex items-center gap-3 pr-8">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white shadow-md">
+              <Icon className={cn("h-6 w-6", path.theme.text)} aria-hidden="true" />
+            </span>
+            <div>
+              <SheetTitle className="text-xl font-bold text-white">{path.name} Learning Path</SheetTitle>
+              <SheetDescription className="text-sm text-white/85">{path.tagline}</SheetDescription>
+            </div>
+          </div>
+          <p className="relative mt-4 text-xs font-medium text-white/85">
+            {path.curriculum.length} modules · {topicCount} topics · {path.projects.length} hands-on projects
+          </p>
+        </div>
+
+        <Tabs value={tab} onValueChange={(v) => onTabChange(v as PanelTab)} className="flex min-h-0 flex-1 flex-col">
+          <TabsList className="mx-4 mt-4 grid h-auto shrink-0 grid-cols-4 rounded-xl bg-slate-100 p-1">
+            {tabs.map((t) => (
+              <TabsTrigger
+                key={t.value}
+                value={t.value}
+                className="flex flex-col gap-0.5 rounded-lg px-1 py-1.5 text-[11px] sm:flex-row sm:gap-1.5 sm:text-xs"
+              >
+                <t.icon className="h-3.5 w-3.5" aria-hidden="true" />
+                {t.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-5">
+            <TabsContent value="overview" className="mt-0 focus-visible:ring-0 focus-visible:ring-offset-0">
+              <motion.div key={`${path.id}-overview`} {...tabMotion}>
+                <p className="text-sm leading-relaxed text-foreground/80">{path.overview}</p>
+                <h4 className="mt-6 text-sm font-semibold text-foreground">Skills you'll build</h4>
+                <ul className="mt-2 grid gap-2 sm:grid-cols-2">
+                  {path.keySkills.map((s) => (
+                    <li key={s} className="flex items-start gap-2 text-sm text-foreground/80">
+                      <Check className={cn("mt-0.5 h-4 w-4 shrink-0", path.theme.text)} strokeWidth={3} aria-hidden="true" />
+                      {s}
+                    </li>
+                  ))}
+                </ul>
+                <h4 className="mt-6 text-sm font-semibold text-foreground">Real-world examples</h4>
+                <ul className="mt-2 space-y-2">
+                  {path.useCases.map((u) => (
+                    <li key={u} className="rounded-xl border border-border bg-slate-50 px-3.5 py-2.5 text-sm text-foreground/80">
+                      {u}
+                    </li>
+                  ))}
+                </ul>
+              </motion.div>
+            </TabsContent>
+
+            <TabsContent value="curriculum" className="mt-0 focus-visible:ring-0 focus-visible:ring-offset-0">
+              <ol className="relative space-y-3 before:absolute before:bottom-3 before:left-[15px] before:top-3 before:w-px before:bg-border">
+                {path.curriculum.map((m, i) => (
+                  <motion.li
+                    key={`${path.id}-${m.title}`}
+                    initial={{ opacity: 0, x: 16 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ duration: 0.35, delay: i * 0.05, ease: [0.22, 1, 0.36, 1] }}
+                    className="relative flex gap-3"
+                  >
+                    <span
+                      className={cn(
+                        "relative z-10 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br text-xs font-bold text-white shadow-sm",
+                        path.theme.gradient,
+                      )}
+                    >
+                      {i + 1}
+                    </span>
+                    <div className="min-w-0 flex-1 rounded-xl border border-border bg-white p-3.5">
+                      <h4 className="text-sm font-semibold text-foreground">{m.title}</h4>
+                      <ul className="mt-1.5 space-y-1">
+                        {m.topics.map((t) => (
+                          <li key={t} className="flex gap-2 text-[13px] leading-snug text-muted-foreground">
+                            <span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-foreground/30" aria-hidden="true" />
+                            {t}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </motion.li>
+                ))}
+              </ol>
+            </TabsContent>
+
+            <TabsContent value="projects" className="mt-0 focus-visible:ring-0 focus-visible:ring-offset-0">
+              <motion.div key={`${path.id}-projects`} {...tabMotion}>
+                <p className="text-sm text-muted-foreground">Projects you build during the path, using realistic data and scenarios.</p>
+                <ul className="mt-4 grid gap-2.5 sm:grid-cols-2">
+                  {path.projects.map((p) => (
+                    <li key={p} className="flex items-start gap-2.5 rounded-xl border border-border bg-white p-3 text-sm font-medium text-foreground/85">
+                      <span className={cn("flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border", path.theme.soft)}>
+                        <FolderGit2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </span>
+                      {p}
+                    </li>
+                  ))}
+                </ul>
+              </motion.div>
+            </TabsContent>
+
+            <TabsContent value="careers" className="mt-0 focus-visible:ring-0 focus-visible:ring-offset-0">
+              <motion.div key={`${path.id}-careers`} {...tabMotion}>
+                <p className="text-sm text-muted-foreground">Roles this path prepares you to work towards.</p>
+                <ul className="mt-4 space-y-2.5">
+                  {path.roles.map((r) => (
+                    <li key={r.title} className="flex gap-3 rounded-xl border border-border bg-white p-3.5">
+                      <span className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border", path.theme.soft)}>
+                        <BriefcaseBusiness className="h-4 w-4" aria-hidden="true" />
+                      </span>
+                      <span>
+                        <span className="block text-sm font-semibold text-foreground">{r.title}</span>
+                        <span className="block text-sm text-muted-foreground">{r.description}</span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </motion.div>
+            </TabsContent>
+          </div>
+        </Tabs>
+
+        {/* Footer CTA */}
+        <div className="shrink-0 border-t border-border bg-white px-6 py-4">
+          <p className="mb-3 text-xs text-muted-foreground">Batch dates, duration and fees: ask our counsellors.</p>
+          <div className="flex flex-wrap gap-2">
+            <Link
+              to="/contact"
+              onClick={() => onOpenChange(false)}
+              className={cn(
+                "inline-flex h-10 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-gradient-to-r px-4 text-sm font-semibold text-white shadow-md transition hover:-translate-y-0.5 active:scale-[0.98]",
+                path.theme.gradient,
+              )}
+            >
+              Enquire about {path.name} <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+            {path.courseId && (
+              <Link
+                to={`/courses/${path.courseId}`}
+                onClick={() => onOpenChange(false)}
+                className="inline-flex h-10 items-center justify-center rounded-xl border border-border px-4 text-sm font-semibold text-foreground transition hover:-translate-y-0.5 hover:border-foreground/25 active:scale-[0.98]"
+              >
+                Course page
+              </Link>
+            )}
+          </div>
+        </div>
+      </SheetContent>
+    </Sheet>
   );
 }

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ArrowRightIcon,
@@ -70,7 +71,7 @@ const cardData = [
     image: databricks,
     meta: [
       { icon: CalendarDaysIcon, label: "18 April 2026" },
-      { icon: ClockIcon, label: "10:00 AM – 12:00 PM" },
+      { icon: ClockIcon, label: "8:00 AM – 10:00 AM" },
       { icon: ComputerDesktopIcon, label: "Online Live" },
     ],
     points: [
@@ -328,29 +329,42 @@ const Modal = ({ isOpen, onClose, card }) => {
                     </p>
                     
                     <div className="pt-6 mt-6 border-t border-slate-100 space-y-4">
+                      {/* Details come from each poster's own data (cardData) — no generic placeholders */}
                       <div className="grid grid-cols-1 gap-4">
+                        {card.meta?.length > 0 && (
+                          <div>
+                            <h3 className="text-[#171034] font-semibold mb-2 text-lg">Event Details</h3>
+                            <ul className="space-y-2 text-slate-600">
+                              {card.meta.map(({ icon: MetaIcon, label }) => (
+                                <li key={label} className="flex items-center gap-2">
+                                  <MetaIcon className="h-4 w-4 text-violet-500" />
+                                  {label}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
                         <div>
-                          <h3 className="text-[#171034] font-semibold mb-2 text-lg">Training Details</h3>
+                          <h3 className="text-[#171034] font-semibold mb-2 text-lg">Highlights</h3>
                           <ul className="space-y-2 text-slate-600">
-                            <li className="flex items-center gap-2"><span className="w-1.5 h-1.5 bg-violet-500 rounded-full"></span>Duration: 8 Weeks</li>
-                            <li className="flex items-center gap-2"><span className="w-1.5 h-1.5 bg-violet-500 rounded-full"></span>Mode: Online & Offline</li>
-                            <li className="flex items-center gap-2"><span className="w-1.5 h-1.5 bg-violet-500 rounded-full"></span>Certificate: Yes</li>
-                          </ul>
-                        </div>
-                        <div className="pt-4">
-                          <h3 className="text-[#171034] font-semibold mb-2 text-lg">What You'll Learn</h3>
-                          <ul className="space-y-2 text-slate-600">
-                            <li className="flex items-center gap-2"><span className="w-1.5 h-1.5 bg-blue-500 rounded-full"></span>Fundamentals & Advanced Concepts</li>
-                            <li className="flex items-center gap-2"><span className="w-1.5 h-1.5 bg-blue-500 rounded-full"></span>Hands-on Projects</li>
-                            <li className="flex items-center gap-2"><span className="w-1.5 h-1.5 bg-blue-500 rounded-full"></span>Industry Best Practices</li>
+                            {card.points?.map((point) => (
+                              <li key={point} className="flex items-start gap-2">
+                                <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-violet-500"></span>
+                                {point}
+                              </li>
+                            ))}
                           </ul>
                         </div>
                       </div>
-                      
+
                       <div className="pt-6">
-                        <button className="w-full md:w-auto px-6 py-3 bg-gradient-to-r from-blue-600 to-violet-600 hover:from-blue-500 hover:to-violet-500 text-white font-semibold rounded-lg shadow-md shadow-violet-900/20 transition-all duration-200 transform hover:scale-105">
-                          Enroll Now
-                        </button>
+                        <Link
+                          to="/contact"
+                          onClick={onClose}
+                          className="inline-flex w-full items-center justify-center px-6 py-3 bg-gradient-to-r from-blue-600 to-violet-600 hover:from-blue-500 hover:to-violet-500 text-white font-semibold rounded-lg shadow-md shadow-violet-900/20 transition-all duration-200 hover:-translate-y-0.5 md:w-auto"
+                        >
+                          Register / Enquire
+                        </Link>
                       </div>
                     </div>
                   </div>
@@ -514,3 +528,5 @@ const HorizontalSlider = () => {
 };
 
 export default HorizontalSlider;
+// Reused by CentreLife.tsx (home page "What's happening" section)
+export { cardData as workshopPosters, Modal as PosterModal };

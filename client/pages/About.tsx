@@ -713,7 +713,7 @@ export default function About() {
         </section>
 
         {/* ================= ABOUT / INTRODUCTION ================= */}
-        <section aria-labelledby="about-intro-heading" className="container py-12 md:py-14">
+        <section aria-labelledby="about-intro-heading" className="container overflow-x-clip py-12 md:py-14">
           <div className="grid items-center gap-8 lg:grid-cols-2 lg:gap-10">
             <motion.div
               initial={{ opacity: 0, x: -24 }}

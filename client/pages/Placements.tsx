@@ -1,101 +1,34 @@
-import { useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import {
-  Building,
-  Calendar,
   Clock,
-  Users,
   MapPin,
-  CheckCircle,
-  Star,
-  TrendingUp,
-  Award,
   Briefcase,
-  GraduationCap,
-  Target,
-  FileText,
   ArrowRight,
   IndianRupee,
   Search,
-  X,
   Phone,
-  Mail,
+  FileText,
+  MessagesSquare,
+  Building,
+  GraduationCap,
+  Handshake,
+  Target,
 } from "lucide-react";
 import Header from "@/components/site/Header";
-import { useMemo } from "react";
 import Footer from "@/components/site/Footer";
+import PlacementsSection, { BatchPlacementHighlights } from "@/components/site/PlacementsSection";
+import CertificateGallery from "@/components/site/CertificateGallery";
+import { Reveal, Stagger, StaggerItem } from "@/components/site/Reveal";
+import { placementSummary } from "@/data/placements";
 
-// Professional testimonials data
-const testimonials = [
-  {
-    id: 1,
-    quote: "The instructors are top-notch and the curriculum is very practical. I landed a job just two months after completing the course!",
-    author: "Niharika Sharma",
-
-    rating: 5,
-    avatar: "/Niharika.jpg",
-    course: "Python + DSA",
-    achievements: ["Got 3 job offers", "Salary increased by 200%", "Placed in 2 months"]
-  },
-  {
-    id: 2,
-    quote: "Skill Training Center's course gave me the skills and confidence I needed to switch my career. The projects were invaluable for my portfolio.",
-    author: "Prateek Kumar",
-
-    rating: 5,
-    avatar: "/pratik.jpg",
-    course: "Full Stack Development",
-    achievements: ["Career switch successful", "Built 5+ real projects", "Mentorship support"]
-  },
-  {
-    id: 3,
-    quote: "Hands-on learning and personalized attention made all the difference. Highly recommend this course to anyone serious about data analysis.",
-    author: "Raj Borkar",
-
-    rating: 5,
-    avatar: "/Borkar.jpg",
-    course: "AI-Data Analytics",
-    achievements: ["Mastered ML algorithms", "Real-world case studies", "Industry ready skills"]
-  },
-  {
-    id: 4,
-    quote: "The projects were hands-on and very practical. I gained confidence in real-world data analysis and visualization techniques.",
-    author: "Saloni Patel",
-
-    rating: 5,
-    avatar: "/girl.jpg",
-    course: "Data Science",
-    achievements: ["Data visualization expert", "Business insights skills", "Client project experience"]
-  },
-  {
-    id: 5,
-    quote: "The mentorship and guidance from Skill Training Center helped me grow faster than I expected. The career support was exceptional.",
-    author: "Ajay Singh",
-
-    rating: 5,
-    avatar: "/beard.jpg",
-    course: "Machine Learning",
-    achievements: ["Advanced ML concepts", "Model deployment", "Research opportunities"]
-  },
-  {
-    id: 6,
-    quote: "The projects and real-life case studies really boosted my confidence. The interview preparation sessions were incredibly helpful.",
-    author: "Meenal Gupta",
-
-    rating: 5,
-    avatar: "/Meenal.jpg",
-    course: "AI-Data Analytics",
-    achievements: ["Multiple job offers", "Confident in interviews", "Practical experience"]
-  }
-];
 
 // Job listings data with added fields for filters - including jobs from images
 const jobs = [
@@ -160,123 +93,44 @@ const jobs = [
   }
 ];
 
-// Success stories data
-const successStories = [
-  {
-    name: "Rahul Sharma",
-    company: "Microsoft",
-    package: "₹18.0 LPA",
-    role: "Software Engineer",
-    batch: "2023",
-    program: "Full Stack Development",
-    image: "/placeholder.svg",
-    story: "SS Infotech's comprehensive training and mock interviews prepared me perfectly for Microsoft's rigorous interview process."
-  },
-  {
-    name: "Priya Patel",
-    company: "Google",
-    package: "₹22.0 LPA",
-    role: "Software Engineer",
-    batch: "2023",
-    program: "AI/ML",
-    image: "/placeholder.svg",
-    story: "The AI/ML program and placement guidance helped me crack Google's technical interviews and land my dream job."
-  },
-  {
-    name: "Amit Kumar",
-    company: "Amazon",
-    package: "₹16.5 LPA",
-    role: "Cloud Engineer",
-    batch: "2023",
-    program: "Cloud Computing",
-    image: "/placeholder.svg",
-    story: "The cloud computing specialization and industry projects made me stand out in Amazon's interview process."
-  },
-  {
-    name: "Sneha Desai",
-    company: "Flipkart",
-    package: "₹12.0 LPA",
-    role: "Frontend Developer",
-    batch: "2024",
-    program: "Web Development",
-    image: "/placeholder.svg",
-    story: "Excellent placement support and technical preparation helped me secure a great role at Flipkart."
-  },
-  {
-    name: "Kiran Joshi",
-    company: "Zomato",
-    package: "₹10.5 LPA",
-    role: "Full Stack Developer",
-    batch: "2024",
-    program: "Full Stack Development",
-    image: "/placeholder.svg",
-    story: "The comprehensive full-stack curriculum and placement training prepared me for success at Zomato."
-  },
-  {
-    name: "Anita Singh",
-    company: "Paytm",
-    package: "₹11.0 LPA",
-    role: "Data Scientist",
-    batch: "2024",
-    program: "AI/ML",
-    image: "/placeholder.svg",
-    story: "The practical approach to AI/ML and interview preparation helped me transition into a data science role."
-  }
-];
-
-const placementStats = [
-  { label: "Placement Success Rate", value: "85%", icon: Target },
-  { label: "Average Package", value: "₹6.2 LPA", icon: IndianRupee },
-  { label: "Highest Package", value: "₹22.0 LPA", icon: TrendingUp },
-  { label: "Partner Companies", value: "200+", icon: Building },
-  { label: "Students Placed", value: "2500+", icon: Users },
-  { label: "Average Hike", value: "150%", icon: Award }
-];
-
 const placementProcess = [
   {
-    step: "1",
+    icon: Target,
     title: "Pre-Placement Training",
-    description: "Comprehensive training on aptitude, technical skills, and soft skills",
-    duration: "2 weeks"
+    description: "Aptitude, technical fundamentals and soft-skills sessions aligned to how companies actually hire.",
   },
   {
-    step: "2",
+    icon: FileText,
     title: "Resume Building",
-    description: "Professional resume creation and review by industry experts",
-    duration: "3 days"
+    description: "A recruiter-ready resume built around your projects, reviewed one-on-one by our trainers.",
   },
   {
-    step: "3",
+    icon: MessagesSquare,
     title: "Mock Interviews",
-    description: "Practice sessions with HR, technical, and group discussion rounds",
-    duration: "1 week"
+    description: "HR, technical and group-discussion rounds that mirror real interviews, with feedback after each.",
   },
   {
-    step: "4",
+    icon: Building,
     title: "Company Registration",
-    description: "Registration for placement drives based on eligibility and interest",
-    duration: "Ongoing"
+    description: "We register you for drives that match your eligibility, skills and career interests.",
   },
   {
-    step: "5",
+    icon: GraduationCap,
     title: "Interview Process",
-    description: "Actual company interviews with our support and guidance",
-    duration: "As scheduled"
+    description: "Guidance and preparation before every company interview you attend.",
   },
   {
-    step: "6",
+    icon: Handshake,
     title: "Offer & Onboarding",
-    description: "Offer negotiation support and onboarding assistance",
-    duration: "Post-selection"
-  }
+    description: "Support with evaluating your offer and getting ready for your first day.",
+  },
 ];
 
 // Time ago utility
-function timeAgo(dateStr) {
+function timeAgo(dateStr: string) {
   const date = new Date(dateStr);
   const now = new Date();
-  const seconds = Math.floor((now - date) / 1000);
+  const seconds = Math.floor((now.getTime() - date.getTime()) / 1000);
   let interval = Math.floor(seconds / 31536000);
   if (interval > 1) return `${interval} years ago`;
   interval = Math.floor(seconds / 2592000);
@@ -546,8 +400,53 @@ function JobApplicationModal({ job, isOpen, onClose }) {
   );
 }
 
+function PlacementsHero() {
+  const summary = placementSummary();
+  return (
+    <section className="relative overflow-hidden bg-gradient-to-br from-[#1e0e3a] via-[#2d1554] to-[#4a2270] text-white">
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+        <div className="bg-glow absolute -left-24 -top-24 h-80 w-80 rounded-full bg-fuchsia-500/25 blur-3xl" />
+        <div className="bg-glow bg-glow-delay absolute -bottom-32 right-0 h-96 w-96 rounded-full bg-violet-400/20 blur-3xl" />
+      </div>
+      <div className="container relative max-w-4xl py-12 text-center md:py-16">
+        <Reveal>
+          <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.14em] text-fuchsia-200">
+            <span className="h-1.5 w-1.5 rounded-full bg-fuchsia-400" aria-hidden="true" />
+            Placements
+          </span>
+          <h1 className="mt-4 text-3xl font-extrabold leading-tight sm:text-4xl lg:text-[2.75rem]">
+            Training that ends in an{" "}
+            <span className="bg-gradient-to-r from-fuchsia-300 to-violet-200 bg-clip-text text-transparent">offer letter</span>
+          </h1>
+          <p className="mx-auto mt-4 max-w-2xl text-base leading-relaxed text-violet-100/90">
+            Meet our recently placed learners, see how our placement process works, and apply to openings our
+            placement cell is hiring for right now.
+          </p>
+          <p className="mx-auto mt-3 max-w-2xl text-sm text-violet-100/70">
+            Featured employers include {summary.companies.slice(0, 5).join(", ")} and more.
+          </p>
+          <div className="mt-7 flex flex-wrap justify-center gap-3">
+            <a
+              href="#batch-placements"
+              className="group inline-flex h-11 items-center gap-2 rounded-xl bg-white px-5 text-sm font-semibold text-[#2b1450] shadow-lg transition hover:-translate-y-0.5 hover:shadow-xl active:scale-[0.98]"
+            >
+              See placement stories
+              <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+            </a>
+            <a
+              href="#openings"
+              className="inline-flex h-11 items-center rounded-xl border border-white/25 px-5 text-sm font-semibold text-white transition hover:-translate-y-0.5 hover:bg-white/10 active:scale-[0.98]"
+            >
+              Browse job openings
+            </a>
+          </div>
+        </Reveal>
+      </div>
+    </section>
+  );
+}
+
 export default function Placements() {
-  const registrationRef = useRef(null);
   const [selectedJob, setSelectedJob] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
 
@@ -608,74 +507,60 @@ export default function Placements() {
     setIsModalOpen(true);
   };
 
-  const scrollToRegistration = (job = null) => {
-    setSelectedJob(job);
-    setIsModalOpen(true);
-  };
-
   return (
     <div className="min-h-screen bg-slate-50">
       <Header />
 
-      {/* Hero Section */}
-      <section className="relative py-10 sm:py-12 lg:py-14 bg-gradient-to-br from-[#1e0e3a] via-[#33185c] to-[#5a2a7e] text-white overflow-hidden">
-        
-        <div className="absolute top-0 left-0 w-full h-full bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-fuchsia-500/20 via-transparent to-transparent"></div>
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
-          <div className="text-center space-y-3">
-            <h1 className="text-[1.75rem] sm:text-4xl font-bold text-white">
-              Launch Your Career
-            </h1>
-            <p className="text-base md:text-lg text-blue-100 max-w-3xl mx-auto leading-relaxed">
-              Join 2500+ students who transformed their careers with our placement program
-            </p>
-          </div>
-        </div>
-      </section>
+      {/* Hero */}
+      <PlacementsHero />
 
-      {/* Placement Statistics */}
-      <section className="py-14 relative">
-        <div className="absolute inset-0 bg-gradient-to-b from-blue-900/5 to-transparent"></div>
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative">
-          <div className="text-center space-y-4 mb-10">
-            <Badge className="bg-blue-100 text-blue-800 hover:bg-blue-200 px-4 py-1 text-sm font-semibold mb-4 rounded-full">
-              Placement Excellence
-            </Badge>
-            <h2 className="text-4xl font-bold text-gray-900">Proven Track Record</h2>
-            <p className="text-base md:text-lg text-gray-600 max-w-3xl mx-auto">
-              Our results speak volumes about our commitment to student success
+      <BatchPlacementHighlights />
+
+      <PlacementsSection variant="full" />
+
+      <CertificateGallery />
+
+      {/* Placement process */}
+      <section className="section bg-white">
+        <div className="container">
+          <Reveal className="mx-auto mb-10 max-w-2xl text-center">
+            <span className="eyebrow">How we get you hired</span>
+            <h2 className="section-title mt-4">Our Placement Process</h2>
+            <p className="section-lead">
+              From your first mock interview to your offer letter, every step is guided by trainers who know what
+              recruiters look for.
             </p>
-          </div>
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-6">
-            {placementStats.map((stat, index) => (
-              <Card key={index} className="text-center border-0 shadow-lg hover:shadow-xl transition-all duration-300 hover:-translate-y-1 bg-white/80 backdrop-blur-sm rounded-2xl">
-                <CardContent className="p-6 space-y-4">
-                  <div className="bg-gradient-to-br from-blue-600 to-indigo-700 w-14 h-14 rounded-2xl flex items-center justify-center mx-auto shadow-lg">
-                    <stat.icon className="h-7 w-7 text-white" />
-                  </div>
-                  <div>
-                    <div className="text-2xl font-bold text-gray-900">{stat.value}</div>
-                    <div className="text-sm text-gray-600 font-medium">{stat.label}</div>
-                  </div>
-                </CardContent>
-              </Card>
+          </Reveal>
+          <Stagger className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {placementProcess.map((step, i) => (
+              <StaggerItem key={step.title}>
+                <div className="group relative h-full overflow-hidden rounded-2xl border border-border bg-white p-6 transition duration-300 hover:-translate-y-1 hover:border-primary/30 hover:shadow-lg hover:shadow-violet-900/10">
+                  <span className="absolute right-5 top-4 text-4xl font-extrabold text-violet-100 transition-colors duration-300 group-hover:text-violet-200">
+                    {String(i + 1).padStart(2, "0")}
+                  </span>
+                  <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10 text-primary transition duration-300 group-hover:bg-primary group-hover:text-white">
+                    <step.icon className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <h3 className="mt-4 font-semibold text-foreground">{step.title}</h3>
+                  <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{step.description}</p>
+                </div>
+              </StaggerItem>
             ))}
-          </div>
+          </Stagger>
         </div>
       </section>
 
       {/* Jobs Section with Integrated JobSearch Functionality */}
-      <section className="py-14 bg-gradient-to-br from-blue-50 via-white to-indigo-50">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center space-y-4 mb-10">
-            <Badge className="bg-blue-100 text-blue-800 hover:bg-blue-200 px-4 py-1 text-sm font-semibold mb-4 rounded-full">
-              Current Openings
-            </Badge>
-            <h2 className="text-4xl font-bold text-gray-900">Explore Job Opportunities</h2>
-            <p className="text-base md:text-lg text-gray-600 max-w-3xl mx-auto">
-              Discover the latest job openings and take the next step in your career
+      <section id="openings" className="section scroll-mt-20 bg-gradient-to-b from-violet-50/60 via-white to-white">
+        <div className="container">
+          <Reveal className="mx-auto mb-10 max-w-2xl text-center">
+            <span className="eyebrow">Current Openings</span>
+            <h2 className="section-title mt-4">Explore Job Opportunities</h2>
+            <p className="section-lead">
+              Openings shared with our placement cell. Apply in a couple of minutes — our team follows up on
+              WhatsApp with next steps.
             </p>
-          </div>
+          </Reveal>
 
           {/* Search and Location Filter */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-8">
@@ -835,7 +720,7 @@ export default function Placements() {
                 </CardHeader>
                 <CardContent>
                   <ul className="list-disc ml-5 text-sm text-gray-600 space-y-2">
-                    <li>Use specific keywords (e.g., nurse, accountant) to narrow results.</li>
+                    <li>Search by role, company or skill (e.g. Excel, Communication).</li>
                     <li>Apply quickly to new listings — save them for later review.</li>
                     <li>Filter by category and salary to find the best fit.</li>
                   </ul>
@@ -986,150 +871,6 @@ export default function Placements() {
                 )}
               </div>
             </section>
-          </div>
-        </div>
-      </section>
-
-      {/* Success Stories and Placement Process */}
-      {/* <section className="py-14 bg-white">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <Tabs defaultValue="success-stories" className="space-y-12">
-            <div className="text-center">
-              <TabsList className="bg-gradient-to-r from-blue-50 to-indigo-50 p-1 rounded-2xl border border-blue-200">
-                <TabsTrigger
-                  value="success-stories"
-                  className="data-[state=active]:bg-white data-[state=active]:shadow-lg data-[state=active]:text-blue-700 rounded-xl font-semibold px-8 py-3 transition-all duration-300"
-                >
-                  Success Stories
-                </TabsTrigger>
-                <TabsTrigger
-                  value="placement-process"
-                  className="data-[state=active]:bg-white data-[state=active]:shadow-lg data-[state=active]:text-blue-700 rounded-xl font-semibold px-8 py-3 transition-all duration-300"
-                >
-                  Placement Process
-                </TabsTrigger>
-              </TabsList>
-            </div>
-            <TabsContent value="success-stories" className="space-y-12">
-              <div className="text-center space-y-4">
-                <Badge className="bg-yellow-100 text-yellow-800 hover:bg-yellow-200 px-4 py-1 text-sm font-semibold mb-4 rounded-full">
-                  Our Alumni
-                </Badge>
-                <h2 className="text-4xl font-bold text-gray-900">Success Stories</h2>
-                <p className="text-base md:text-lg text-gray-600 max-w-3xl mx-auto">
-                  Discover how our students achieved their dream careers with SS Infotech
-                </p>
-              </div>
-              <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
-                {successStories.map((story, index) => (
-                  <Card key={index} className="border-0 shadow-lg hover:shadow-xl transition-all duration-300 hover:-translate-y-2 bg-white/80 backdrop-blur-sm rounded-2xl">
-                    <CardContent className="p-6 space-y-4">
-                      <div className="flex items-center space-x-4">
-                        <div className="w-16 h-16 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-full flex items-center justify-center text-white font-bold text-lg shadow-lg">
-                          {story.name.split(' ').map(n => n[0]).join('')}
-                        </div>
-                        <div>
-                          <h3 className="font-bold text-gray-900 text-lg">{story.name}</h3>
-                          <p className="text-sm text-gray-600">{story.role} @ {story.company}</p>
-                          <p className="text-sm text-green-600 font-medium">{story.package}</p>
-                        </div>
-                      </div>
-                      <p className="text-gray-600 leading-relaxed">{story.story}</p>
-                      <div className="flex flex-wrap gap-2">
-                        <Badge className="bg-blue-100 text-blue-800 rounded-full">{story.program}</Badge>
-                        <Badge className="bg-gray-100 text-gray-800 rounded-full">{story.batch}</Badge>
-                      </div>
-                    </CardContent>
-                  </Card>
-                ))}
-              </div>
-            </TabsContent>
-            <TabsContent value="placement-process" className="space-y-12">
-              <div className="text-center space-y-4">
-                <Badge className="bg-orange-100 text-orange-800 hover:bg-orange-200 px-4 py-1 text-sm font-semibold mb-4 rounded-full">
-                  Our Process
-                </Badge>
-                <h2 className="text-4xl font-bold text-gray-900">Our Placement Process</h2>
-                <p className="text-base md:text-lg text-gray-600 max-w-3xl mx-auto">
-                  Step-by-step guidance from training to placement - your journey to success
-                </p>
-              </div>
-              <div className="relative">
-                <div className="absolute left-8 top-12 bottom-12 w-1 bg-gradient-to-b from-blue-200 via-indigo-300 to-purple-200 rounded-full shadow-inner"></div>
-                <div className="space-y-8">
-                  {placementProcess.map((step, index) => (
-                    <div key={index} className="relative flex items-start space-x-8 group">
-                      <div className="relative z-10 w-16 h-16 bg-gradient-to-br from-blue-600 to-indigo-700 rounded-2xl flex items-center justify-center text-white font-bold text-xl shadow-lg group-hover:scale-110 transition-transform duration-300">
-                        {step.step}
-                      </div>
-                      <Card className="flex-1 border-0 shadow-lg hover:shadow-xl transition-all duration-300 group-hover:-translate-y-1 bg-gradient-to-r from-white to-blue-50/50 rounded-2xl">
-                        <CardContent className="p-6">
-                          <div className="flex justify-between items-start mb-3">
-                            <h3 className="text-xl font-bold text-gray-900 group-hover:text-blue-700 transition-colors">
-                              {step.title}
-                            </h3>
-                            <Badge className="bg-blue-100 text-blue-800 hover:bg-blue-200 font-semibold rounded-full">
-                              {step.duration}
-                            </Badge>
-                          </div>
-                          <p className="text-gray-600 leading-relaxed">{step.description}</p>
-                        </CardContent>
-                      </Card>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </TabsContent>
-          </Tabs>
-        </div>
-      </section> */}
-
-      {/* Testimonials Section */}
-      <section className="py-14 bg-gradient-to-br from-slate-50 via-white to-blue-100">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center space-y-4 mb-10">
-            <Badge className="bg-purple-100 text-purple-800 hover:bg-purple-200 px-4 py-1 text-sm font-semibold mb-4 rounded-full">
-              Student Voices
-            </Badge>
-            <h2 className="text-4xl font-bold text-gray-900">What Our Students Say</h2>
-            <p className="text-base md:text-lg text-gray-600 max-w-3xl mx-auto">
-              Hear from our successful alumni about their transformative learning experiences
-            </p>
-          </div>
-          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
-            {testimonials.map((testimonial) => (
-              <Card key={testimonial.id} className="border-0 shadow-lg hover:shadow-xl transition-all duration-300 hover:-translate-y-2 bg-white/80 backdrop-blur-sm overflow-hidden rounded-2xl">
-                <CardContent className="p-6 space-y-4">
-                  <div className="flex items-center space-x-4">
-                    <div className="w-16 h-16 bg-gradient-to-br from-blue-500 to-purple-600 rounded-full flex items-center justify-center text-white font-bold text-lg shadow-lg">
-                      {testimonial.author.split(' ').map(n => n[0]).join('')}
-                    </div>
-                    <div>
-                      <h3 className="font-bold text-gray-900 text-lg">{testimonial.author}</h3>
-                      {/* <p className="text-sm text-gray-600">{testimonial.role}  {testimonial.company}</p> */}
-                      <div className="flex space-x-1">
-                        {Array.from({ length: 5 }, (_, i) => (
-                          <Star key={i} className={`h-4 w-4 ${i < testimonial.rating ? "text-yellow-400" : "text-gray-300"}`} />
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                  <p className="text-gray-600 italic leading-relaxed border-l-4 border-blue-400 pl-4 py-2 bg-blue-50/50 rounded-r-lg">
-                    "{testimonial.quote}"
-                  </p>
-                  <div className="space-y-2">
-                    <p className="text-sm text-gray-700 font-medium">Course: {testimonial.course}</p>
-                    <div className="flex flex-wrap gap-2">
-                      {testimonial.achievements.map((achievement, idx) => (
-                        <Badge key={idx} className="bg-green-100 text-green-800 hover:bg-green-200 font-medium rounded-full">
-                          {achievement}
-                        </Badge>
-                      ))}
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
           </div>
         </div>
       </section>

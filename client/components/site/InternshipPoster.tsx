@@ -13,12 +13,12 @@ const highlights = [
 export default function InternshipPoster() {
   return (
     <section className="bg-gradient-to-br from-violet-100 via-fuchsia-50 to-white">
-      <div className="container grid items-center gap-10 px-5 py-12 sm:px-8 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:py-12">
+      <div className="container grid max-w-6xl items-center gap-10 py-12 md:py-14 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
         <a
           href="/honeBanner/internship.png"
           target="_blank"
           rel="noreferrer"
-          className="mx-auto block w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-lg shadow-violet-900/15 ring-1 ring-violet-100 transition hover:-translate-y-1 hover:shadow-violet-900/25"
+          className="mx-auto block w-full max-w-sm overflow-hidden rounded-2xl bg-white shadow-lg shadow-violet-900/15 ring-1 ring-violet-100 transition hover:-translate-y-1 hover:shadow-violet-900/25"
           aria-label="Open the full internship poster"
         >
           <img
@@ -37,7 +37,7 @@ export default function InternshipPoster() {
             <span className="h-1.5 w-1.5 rounded-full bg-fuchsia-500" aria-hidden="true" />
             Registrations Open
           </span>
-          <h2 className="mt-4 text-3xl font-extrabold leading-tight text-[#2b1450] sm:text-4xl">
+          <h2 className="mt-4 text-2xl font-extrabold leading-tight text-[#2b1450] md:text-3xl">
             6 Months Internship Opportunity
           </h2>
           <p className="mt-3 text-slate-600">Get real-world experience and build your future with SS Training Center.</p>
@@ -54,7 +54,7 @@ export default function InternshipPoster() {
           </p>
           <Link
             to="/contact"
-            className="mt-6 inline-flex h-12 items-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-600 px-7 font-semibold text-white shadow-lg shadow-violet-900/20 transition hover:-translate-y-0.5"
+            className="btn-primary mt-6"
           >
             Apply Now <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Link>

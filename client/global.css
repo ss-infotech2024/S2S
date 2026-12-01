@@ -14,71 +14,45 @@
   }
 }
 
-/* Explore Course button: arrow "launches" like a rocket on click, then eases back in */
-@keyframes rocket-launch {
-  0% {
-    transform: translate(0, 0) rotate(0deg) scale(1);
-    opacity: 1;
-  }
-  18% {
-    /* wind-up: tiny dip back before ignition, like a rocket settling on the pad */
-    transform: translate(-1.5px, 1px) rotate(-8deg) scale(0.9);
-    opacity: 1;
-  }
-  55% {
-    /* main ascent: accelerating up and to the right, nose tilting into the climb */
-    transform: translate(5px, -5px) rotate(38deg) scale(1.05);
-    opacity: 1;
-  }
-  100% {
-    /* clears the frame */
-    transform: translate(14px, -13px) rotate(50deg) scale(0.5);
-    opacity: 0;
+/* Learning path illustrations (components/site/LearningPathArt.tsx) */
+@keyframes lp-flow {
+  to {
+    stroke-dashoffset: -18;
   }
 }
-
-/* Small ignition burst behind the arrow at liftoff */
-@keyframes rocket-thrust {
-  0% {
-    transform: scale(0.2);
-    opacity: 0;
-  }
-  25% {
+@keyframes lp-pulse {
+  0%, 100% {
     transform: scale(1);
-    opacity: 0.8;
+    opacity: 1;
   }
-  100% {
-    transform: scale(2.2);
-    opacity: 0;
+  50% {
+    transform: scale(1.15);
+    opacity: 0.75;
   }
 }
-
-/* Replacement arrow eases back into place after the launch, like it re-entering the slot */
-@keyframes rocket-reenter {
+@keyframes lp-rise {
   0% {
-    transform: translate(-8px, 8px) rotate(-20deg) scale(0.6);
+    transform: translateY(0);
     opacity: 0;
   }
-  65% {
-    transform: translate(1px, -1px) rotate(4deg) scale(1.08);
+  20% {
     opacity: 1;
   }
   100% {
-    transform: translate(0, 0) rotate(0deg) scale(1);
-    opacity: 1;
+    transform: translateY(-82px);
+    opacity: 0;
   }
 }
-
-.animate-rocket-launch {
-  animation: rocket-launch 520ms cubic-bezier(0.34, 0, 0.2, 1) forwards;
+.lp-flow {
+  animation: lp-flow 1.2s linear infinite;
 }
-
-.animate-rocket-thrust {
-  animation: rocket-thrust 420ms ease-out forwards;
+.lp-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: lp-pulse 2.4s ease-in-out infinite;
 }
-
-.animate-rocket-reenter {
-  animation: rocket-reenter 300ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+.lp-rise {
+  animation: lp-rise 2.1s ease-in infinite;
 }
 
 @layer base {
@@ -196,6 +170,8 @@
 
   body {
     @apply bg-background text-foreground antialiased;
+    /* Safety net against sideways scrolling from decorative glows; clip (unlike hidden) keeps position: sticky working */
+    overflow-x: clip;
     font-feature-settings: "cv11", "ss01";
   }
 
@@ -232,5 +208,111 @@
   }
   .surface {
     @apply rounded-xl border border-border bg-card shadow-sm;
+  }
+  .text-gradient-brand {
+    @apply bg-gradient-to-r from-violet-700 to-fuchsia-600 bg-clip-text text-transparent;
+  }
+  /* Primary / secondary call-to-action buttons with a small lift + press */
+  .btn-primary {
+    @apply inline-flex h-11 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-gradient-to-r from-violet-700 to-fuchsia-600 px-5 text-sm font-semibold text-white shadow-lg shadow-violet-900/20 transition duration-200 hover:-translate-y-0.5 hover:shadow-xl hover:shadow-violet-900/25 active:translate-y-0 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2;
+  }
+  .btn-secondary {
+    @apply inline-flex h-11 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-border bg-white px-5 text-sm font-semibold text-foreground shadow-sm transition duration-200 hover:-translate-y-0.5 hover:border-primary/40 hover:text-primary active:translate-y-0 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2;
+  }
+  .btn-primary svg,
+  .btn-secondary svg {
+    @apply transition-transform duration-200;
+  }
+  .btn-primary:hover svg,
+  .btn-secondary:hover svg {
+    @apply translate-x-0.5;
+  }
+}
+
+/* Slow drifting background glows (decorative) */
+@keyframes glow-drift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(24px, -18px, 0) scale(1.08);
+  }
+}
+.bg-glow {
+  animation: glow-drift 14s ease-in-out infinite;
+}
+.bg-glow-delay {
+  animation-delay: -7s;
+}
+
+/* Gentle bob for small floating badges */
+@keyframes float-y {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-8px);
+  }
+}
+.hero-float {
+  animation: float-y 5s ease-in-out infinite;
+}
+
+/* Centre Life chapter timer: fills once per autoplay step (duration set inline) */
+@keyframes chapter-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+.chapter-progress {
+  animation: chapter-progress linear forwards;
+}
+
+/* Seamless logo/name strip: the track holds the list twice; 0.375rem = half of gap-3 */
+@keyframes marquee-x {
+  to {
+    transform: translateX(calc(-50% - 0.375rem));
+  }
+}
+.marquee-track {
+  animation: marquee-x 32s linear infinite;
+}
+.marquee-mask:hover .marquee-track {
+  animation-play-state: paused;
+}
+.marquee-mask {
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .bg-glow,
+  .hero-float,
+  .lp-flow,
+  .lp-pulse,
+  .lp-rise,
+  .marquee-track {
+    animation: none;
+  }
+  .lp-rise {
+    opacity: 0;
+  }
+  .marquee-track {
+    width: auto;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .marquee-track > [aria-hidden="true"] {
+    display: none;
+  }
+  .marquee-mask {
+    -webkit-mask-image: none;
+    mask-image: none;
   }
 }

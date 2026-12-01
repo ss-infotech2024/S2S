@@ -110,25 +110,25 @@ export default function ContactForm({ showHeading = true }: { showHeading?: bool
             transition={{ duration: 0.6 }}
             className="mx-auto max-w-2xl text-center"
           >
-            <span className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-4 py-1.5 text-sm font-semibold text-primary">
+            <span className="eyebrow">
               <ChatBubbleLeftRightIcon className="h-4 w-4" aria-hidden="true" />
               Get In Touch
             </span>
 
-            <h2 className="mt-5 text-4xl font-extrabold tracking-tight text-foreground sm:text-5xl">
+            <h2 className="section-title mt-3">
               Let's Start a{" "}
-              <span className="bg-gradient-to-r from-primary via-violet-600 to-teal-500 bg-clip-text text-transparent">
+              <span className="text-gradient-brand">
                 Conversation
               </span>
             </h2>
-            <p className="mt-4 text-lg text-foreground/70">
+            <p className="section-lead">
               Have questions about courses, batches or fees? Send us a message and our team
               will get back to you shortly.
             </p>
           </motion.div>
         )}
 
-        <div className={`mx-auto grid max-w-6xl gap-8 lg:grid-cols-2 ${showHeading ? "mt-14" : ""}`}>
+        <div className={`mx-auto grid max-w-6xl gap-8 lg:grid-cols-2 ${showHeading ? "mt-10" : ""}`}>
           {/* Card 1 — Message form */}
           <motion.div
             initial={{ opacity: 0, y: 24 }}

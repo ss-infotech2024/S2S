@@ -42,8 +42,8 @@ export default function OnlineTraining() {
 
   // Stats for the platform
   const stats = [
-    { value: "10,000+", label: "Students Trained", icon: UserGroupIcon },
-    { value: "98%", label: "Success Rate", icon: ChartBarIcon },
+    { value: "60,000+", label: "Students Trained", icon: UserGroupIcon },
+    { value: "5,000+", label: "Successful Placements", icon: ChartBarIcon },
     { value: "24/7", label: "Mentor Support", icon: ClockIcon },
     { value: "50+", label: "Projects", icon: SparklesIcon }
   ];
