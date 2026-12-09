@@ -212,6 +212,8 @@ export type CourseTask = {
   guide: { en: GuideSections; hi: GuideSections; hi_fallback: boolean } | null;
   peer: AuthorPeerInfo | null;
   peer_review: boolean;
+  /** True for newer tasks when the student stays on the original 8-week plan: they don't count towards progress. */
+  optional?: boolean;
 };
 
 export type LmsConfig = {
@@ -270,8 +272,11 @@ export type TaskProgress = {
 };
 
 export type CourseTasksResponse = {
-  course: { id: string; title: string; task_weeks: { number: number; title: string }[] };
+  course: { id: string; title: string; task_weeks: { number: number; title: string }[]; duration?: string };
+  /** Day 1: the first working day (Monday–Friday) on or after the student's start date. */
   start_date: string;
+  schedule?: { working_days: string[]; weekends_off: boolean };
+  plan?: "8-week" | "6-month";
   progress: TaskProgress;
   tasks: CourseTask[];
 };

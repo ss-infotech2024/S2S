@@ -12,6 +12,7 @@ import {
   normalizeCurriculum, normalizeCompletion, publishedCurriculum
 } from "./lms.js";
 import { createTasks, TASK_TABLES, courseFlags, normalizeCourseFlags, normalizeTask } from "./tasks.js";
+import { createAdminAuth } from "./adminAuth.js";
 
 const SESSION_COOKIE = "s2s_student_session";
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
@@ -178,7 +179,10 @@ const readBody = req => new Promise((resolve, reject) => {
 const isObject = value =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
+// Admin = a valid admin panel session cookie (resolved once per request, see createAdminAuth)
+// or the x-admin-token header (server-side scripts and tests; never shipped to a browser).
 const isAdmin = req => {
+  if (req.s2sAdminSession === true) return true;
   const supplied = Buffer.from(String(req.headers["x-admin-token"] ?? ""));
   const expected = Buffer.from(TOKEN || "");
   return Boolean(TOKEN) &&
@@ -394,6 +398,15 @@ async function start() {
     TABLES.map(table => [table, database.collection(table)])
   );
 
+  // Not in TABLES, so admin sessions can never be reached through the generic /api/:table routes.
+  const adminAuth = createAdminAuth({
+    sessions: database.collection("admin_sessions"),
+    send, readBody, isObject, parseCookies,
+    cookieAttrs: `SameSite=${COOKIE_SAMESITE}${COOKIE_SECURE ? "; Secure" : ""}`,
+    trustProxy: process.env.TRUST_PROXY === "true",
+  });
+  await adminAuth.setup();
+
   // Lets a retried website enrollment find the record it already created.
   await collections.enrollments.createIndex(
     { submission_id: 1 },
@@ -569,6 +582,8 @@ async function start() {
     }
 
     try {
+      req.s2sAdminSession = await adminAuth.resolve(req);
+      if (await adminAuth.handle(req, res, parts, isAdmin)) return;
       if (await tasks.handle(req, res, parts)) return;
       if (await lms.handle(req, res, parts)) return;
     } catch (error) {

@@ -68,17 +68,17 @@ async function call(path: string, init: RequestInit = {}) {
     throw new Error("Backend API is not configured. Check VITE_API_URL in .env");
   }
 
-  const token = import.meta.env.VITE_ADMIN_TOKEN as string | undefined;
-
+  // Signed in through /api/admin-auth/login: the session is an HttpOnly cookie, so no secret lives in this bundle.
   const r = await fetch(`${API.replace(/\/$/, "")}/api/${path}`, {
     ...init,
+    credentials: "include",
     headers: {
       "Content-Type": "application/json",
-      "x-admin-token": token ?? "",
       ...init.headers,
     },
   });
 
+  if (r.status === 401) window.dispatchEvent(new Event(SIGNED_OUT));
   if (!r.ok) {
     const msg = await r.json().then((b) => b?.error).catch(() => "");
     throw new Error(msg || `API ${r.status}`);
@@ -86,6 +86,20 @@ async function call(path: string, init: RequestInit = {}) {
 
   return r.status === 204 ? null : r.json();
 }
+
+/** Fired when the server says the admin session has ended, so the app can show the sign-in screen. */
+export const SIGNED_OUT = "ssc-admin:signed-out";
+export const usesServerLogin = Boolean(API);
+export const adminLogin = (id: string, password: string): Promise<{ ok: true }> =>
+  call("admin-auth/login", { method: "POST", body: JSON.stringify({ id, password }) });
+export const adminSession = async (): Promise<boolean> => {
+  if (!API) return false;
+  const r = await fetch(`${API.replace(/\/$/, "")}/api/admin-auth/me`, { credentials: "include" }).catch(() => null);
+  return Boolean(r?.ok);
+};
+export const adminLogout = async () => {
+  if (API) await call("admin-auth/logout", { method: "POST" }).catch(() => undefined);
+};
 
 export const listRows = (t: string): Promise<Row[]> => (API ? call(t) : localList(t));
 export const saveRow = async (t: string, row: Row): Promise<void> => {
@@ -133,12 +147,11 @@ export const uploadLessonFile = async (file: File): Promise<{ id: string; name: 
   return call("admin/files", { method: "POST", body: JSON.stringify({ file: { name: file.name, data: await readBase64(file) } }) });
 };
 
-/** Opens an uploaded file (lesson resource or submission) — needs the admin token, so it is fetched as a blob. */
+/** Opens an uploaded file (lesson resource or submission) — needs the admin session, so it is fetched as a blob. */
 export const openAdminFile = async (id: string, name = "file") => {
   needApi();
-  const r = await fetch(`${API!.replace(/\/$/, "")}/api/admin/files/${encodeURIComponent(id)}`, {
-    headers: { "x-admin-token": (import.meta.env.VITE_ADMIN_TOKEN as string | undefined) ?? "" },
-  });
+  const r = await fetch(`${API!.replace(/\/$/, "")}/api/admin/files/${encodeURIComponent(id)}`, { credentials: "include" });
+  if (r.status === 401) window.dispatchEvent(new Event(SIGNED_OUT));
   if (!r.ok) throw new Error(r.status === 404 ? "File not found" : `API ${r.status}`);
   const a = document.createElement("a");
   a.href = URL.createObjectURL(await r.blob());
@@ -201,6 +214,11 @@ export const getPointTransactions = async (studentId: string, page = 1): Promise
 export const adjustPoints = async (body: { studentId: string; points: number; reason: string; course_id?: string }) => {
   needApi();
   return call("admin/points/adjust", { method: "POST", body: JSON.stringify(body) });
+};
+/** Moves a student between the original 8-week plan and the full 6-month plan of a course. */
+export const setTaskPlan = async (studentId: string, courseId: string, plan: "8-week" | "6-month") => {
+  needApi();
+  return call(`admin/students/${encodeURIComponent(studentId)}/task-plan`, { method: "POST", body: JSON.stringify({ course_id: courseId, plan }) });
 };
 export const getTaskProgress = async (courseId: string): Promise<{ total_tasks: number; students: Row[] }> => {
   needApi();

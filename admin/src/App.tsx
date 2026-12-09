@@ -1,7 +1,7 @@
 import { useEffect, useState, FormEvent } from "react";
 import { BrowserRouter, NavLink, Navigate, Route, Routes } from "react-router-dom";
 import { nav } from "./resources";
-import { readSync } from "./store";
+import { readSync, adminLogin, adminSession, adminLogout, usesServerLogin, SIGNED_OUT } from "./store";
 import Settings from "./Settings";
 import ResourcePage from "./ResourcePage";
 import Dashboard from "./Dashboard";
@@ -17,8 +17,10 @@ import PeerReviews from "./PeerReviews";
 import Points from "./Points";
 import LmsSettings from "./LmsSettings";
 
-const ID = import.meta.env.VITE_ADMIN_ID ?? "admin@123";
-const PASSWORD = import.meta.env.VITE_ADMIN_PASSWORD ?? "admin@123";
+// With a backend (VITE_API_URL set) the login is checked by the server and the session is an HttpOnly cookie.
+// The VITE_ADMIN_* values are only used by the browser-only demo mode; the build drops them when VITE_API_URL is set.
+const ID = import.meta.env.VITE_API_URL ? "" : import.meta.env.VITE_ADMIN_ID ?? "admin@123";
+const PASSWORD = import.meta.env.VITE_API_URL ? "" : import.meta.env.VITE_ADMIN_PASSWORD ?? "admin@123";
 const AUTH = "ssc-admin:auth";
 const LOCK = "ssc-admin:lock";
 const IDLE_MS = 30 * 60 * 1000;
@@ -39,9 +41,17 @@ function Login({ onDone }: { onDone: () => void }) {
     return () => clearInterval(t);
   }, [wait]);
 
-  const submit = (e: FormEvent) => {
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (wait) return;
+    if (wait || busy) return;
+    if (usesServerLogin) {
+      setBusy(true);
+      try { await adminLogin(id.trim(), password); setBusy(false); return onDone(); }
+      catch (err) { setError(err instanceof Error ? err.message : "Could not sign in"); }
+      setBusy(false);
+      return;
+    }
     if (id.trim() === ID && password === PASSWORD) {
       sessionStorage.setItem(AUTH, "1");
       return onDone();
@@ -73,16 +83,25 @@ function Login({ onDone }: { onDone: () => void }) {
           </span>
         </label>
         {(wait > 0 || error) && <div className="error" role="alert">{wait > 0 ? `Locked. Try again in ${wait}s.` : error}</div>}
-        <button className="primary" disabled={wait > 0}>Sign in</button>
+        <button className="primary" disabled={wait > 0 || busy}>{busy ? "Signing in…" : "Sign in"}</button>
       </form>
     </main>
   );
 }
 
 export default function App() {
-  const [authed, setAuthed] = useState(sessionStorage.getItem(AUTH) === "1");
+  // null while asking the server whether the session cookie is still valid.
+  const [authed, setAuthed] = useState<boolean | null>(usesServerLogin ? null : sessionStorage.getItem(AUTH) === "1");
   const [open, setOpen] = useState(false);
-  const signOut = () => { sessionStorage.removeItem(AUTH); setAuthed(false); };
+  const signOut = () => { sessionStorage.removeItem(AUTH); setAuthed(false); adminLogout(); };
+
+  useEffect(() => {
+    if (!usesServerLogin) return;
+    adminSession().then(setAuthed);
+    const expired = () => setAuthed(false);
+    window.addEventListener(SIGNED_OUT, expired);
+    return () => window.removeEventListener(SIGNED_OUT, expired);
+  }, []);
 
   useEffect(() => {
     if (!authed) return;
@@ -94,6 +113,7 @@ export default function App() {
     return () => { clearTimeout(t); evs.forEach((e) => window.removeEventListener(e, reset)); };
   }, [authed]);
 
+  if (authed === null) return <main className="login"><p className="crm-none">Checking your session…</p></main>;
   if (!authed) return <Login onDone={() => setAuthed(true)} />;
 
   return (

@@ -93,7 +93,7 @@ after(async () => {
   await mongo?.close();
 });
 
-test("the migration creates the MERN course with an 8-week, 56-day task curriculum", async () => {
+test("the migration creates the MERN course with a 6-month (26-week, 130-day) task curriculum", async () => {
   assert.ok(ctx.mern, "MERN course exists");
   assert.equal(ctx.mern.status, "available");
   assert.equal(ctx.mern.tasks_enabled, true);
@@ -101,13 +101,19 @@ test("the migration creates the MERN course with an 8-week, 56-day task curricul
 
   const tasks = (await api("/api/course_tasks", { headers: admin })).data.filter(t => t.course_id === ctx.mern.id);
   const count = type => tasks.filter(t => t.type === type).length;
-  assert.equal(count("daily"), 56);
-  assert.equal(count("weekly"), 8);
+  assert.equal(count("daily"), 130);
+  assert.equal(count("weekly"), 26);
   assert.equal(count("project"), 3);
   assert.equal(count("final"), 1);
-  for (let week = 1; week <= 8; week++) {
-    assert.equal(tasks.filter(t => t.type === "daily" && t.week === week).length, 7, `week ${week} has 7 daily tasks`);
+  for (let week = 1; week <= 26; week++) {
+    assert.equal(tasks.filter(t => t.type === "daily" && t.week === week).length, 5, `week ${week} has 5 daily tasks (Monday–Friday)`);
+    assert.equal(tasks.filter(t => t.type === "weekly" && t.week === week).length, 1, `week ${week} has one weekly assignment`);
   }
+  assert.equal(new Set(tasks.filter(t => t.type === "daily").map(t => t.day)).size, 130);
+  assert.ok(tasks.every(t => t.guide?.en?.why && t.guide?.hi?.what && t.guide.hi.steps.length), "every task has English and Hinglish explanations");
+  const course = (await api(`/api/courses/${ctx.mern.id}`, { headers: admin })).data;
+  assert.equal(course.duration, "6 Months");
+  assert.equal(course.task_weeks.length, 26);
   for (const t of tasks) {
     for (const key of ["title", "topic", "description", "expected_output", "difficulty"]) assert.ok(t[key], `${t.title} has ${key}`);
     assert.ok(t.instructions.length > 0);
@@ -143,7 +149,8 @@ test("only assigned students can open tasks, and only on task-enabled courses", 
 
   const { status, data } = await api(`/api/student/courses/${ctx.mern.id}/tasks`, { cookie: ctx.a.cookie });
   assert.equal(status, 200);
-  assert.equal(data.tasks.length, 68);
+  assert.equal(data.tasks.length, 160);
+  assert.equal(data.plan, "6-month");
   assert.ok(data.tasks.every(t => t.status === "not_started"));
   assert.match(data.start_date, /^\d{4}-\d{2}-\d{2}$/);
   assert.equal(data.tasks.find(t => t.type === "daily" && t.day === 1).due_date, data.start_date);
@@ -200,7 +207,7 @@ test("a student starts, submits, gets changes requested, resubmits and is approv
   assert.ok(task.submission.history.map(h => h.status).join(",").startsWith("in_progress,submitted,admin_review,under_review,changes_requested,submitted,admin_review,approved"));
   assert.equal(task.submission.previous_attempts.length, 1, "the first attempt is kept");
   assert.equal(view.progress.approved, 1);
-  assert.equal(view.progress.percent, Math.round(100 / 68));
+  assert.equal(view.progress.percent, Math.round(100 / 160));
   assert.equal((await api(taskUrl(ctx.daily1.id, "submission"), { method: "POST", cookie: ctx.a.cookie, body: { github_url: "https://github.com/asha/x" } })).status, 409);
 });
 
@@ -232,7 +239,7 @@ test("admins can change a task's requirements, and see approved-only progress pe
 
   const progress = (await api(`/api/admin/task-progress?course_id=${ctx.mern.id}`, { headers: admin })).data;
   const asha = progress.students.find(s => s.studentId === ctx.a.studentId);
-  assert.equal(progress.total_tasks, 68);
+  assert.equal(progress.total_tasks, 160);
   assert.equal(asha.approved, 1);
   assert.equal(asha.byStatus.submitted, 1);
 

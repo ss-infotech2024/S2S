@@ -8,6 +8,10 @@ import {
 import { DAILY_GUIDES } from "../src/fullstack-guides.js";
 import { createPeer, PEER_TABLES, EvidenceError, uploadSignature } from "./peer.js";
 
+import { workingDayDate, firstWorkingDay, WORKING_DAYS_PER_WEEK } from "./workdays.js";
+import { planOf, planTasks, LEGACY_PLAN, FULL_PLAN } from "./plans.js";
+import { mernPlan, MERN_COURSE, LEGACY_COURSE_TEXT } from "../src/mern-6-months/index.js";
+
 export const TASK_TABLES = ["course_tasks", "task_submissions", "lms_migrations", ...PEER_TABLES];
 
 export const TASK_TYPES = ["daily", "weekly", "project", "final"];
@@ -100,7 +104,8 @@ export function normalizeTask(row) {
   row.instructions = cleanLines(row.instructions);
   row.expected_output = str(row.expected_output, 2000);
   row.difficulty = DIFFICULTIES.includes(row.difficulty) ? row.difficulty : "Beginner";
-  row.due_day = Math.max(1, Math.trunc(Number(row.due_day)) || (row.type === "daily" ? row.day : row.week * 7));
+  // Working days from the student's start (weekends skipped): a week is 5 working days.
+  row.due_day = Math.max(1, Math.trunc(Number(row.due_day)) || (row.type === "daily" ? row.day : row.week * WORKING_DAYS_PER_WEEK));
   row.due_date = /^\d{4}-\d{2}-\d{2}$/.test(String(row.due_date ?? "")) ? row.due_date : "";
   row.order = Number.isFinite(Number(row.order)) ? Number(row.order) : 0;
   row.published = row.published !== false;
@@ -116,15 +121,12 @@ export function normalizeTask(row) {
 
 /* ---------- Views ---------- */
 
-const addDays = (isoDate, days) => {
-  const d = new Date(`${isoDate}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return dateOnly(d);
-};
-
-/** The date a task is due for one student: a fixed admin date, or N days after the student's start. */
+/**
+ * The date a task is due for one student: a fixed admin date, or working day N of the student's course
+ * (Monday–Friday; a weekend start begins on the following Monday). See workdays.js.
+ */
 export const taskDueDate = (task, startDate) =>
-  task.due_date || (startDate ? addDays(startDate, Math.max(1, Number(task.due_day) || 1) - 1) : "");
+  task.due_date || (startDate ? workingDayDate(startDate, task.due_day) : "");
 
 const screenshotView = list => (list ?? []).map(x => ({
   id: x.id, url: x.url, source: x.source, provider: x.provider,
@@ -229,6 +231,8 @@ function taskView(task, sub, startDate, extra = {}) {
     guide: task.type === "daily" || task.guide ? guideView(task, extra.maxShots ?? 5) : null,
     peer: extra.peer ?? null,
     peer_review: !!extra.peerApplies,
+    // Students who stay on the original 8-week plan may do the newer tasks, but they don't count.
+    optional: !!extra.optional,
   };
 }
 
@@ -284,6 +288,11 @@ export function createTasks(ctx) {
     await peer.setup();
     await collections.course_tasks.createIndex({ course_id: 1, type: 1, week: 1, day: 1 });
     await collections.task_submissions.createIndex({ task_id: 1, studentId: 1 }, { unique: true });
+    // Curriculum tasks have a stable seed_key, so a migration can never insert the same task twice.
+    await collections.course_tasks.createIndex(
+      { course_id: 1, seed_key: 1 },
+      { unique: true, partialFilterExpression: { seed_key: { $type: "string" } } }
+    );
     await collections.task_submissions.createIndex({ course_id: 1, status: 1 });
   }
 
@@ -294,6 +303,7 @@ export function createTasks(ctx) {
   async function migrate() {
     await migrateV1();
     await migrateGuides();
+    await migrateSixMonths();
   }
 
   async function migrateV1() {
@@ -334,14 +344,110 @@ export function createTasks(ctx) {
     if (await collections.lms_migrations.findOne({ id: key })) return;
     const course = await collections.courses.findOne({ slug: FULLSTACK_SLUG });
     if (course) {
+      const ops = [];
       for (const t of await collections.course_tasks.find({ course_id: course.id }).toArray()) {
         const set = {};
         if (!t.requirements?.screenshots) set["requirements.screenshots"] = t.type === "daily" ? "required" : "optional";
         if (t.type === "daily" && !t.guide && DAILY_GUIDES[t.day]) set.guide = normalizeGuide(DAILY_GUIDES[t.day]);
-        if (Object.keys(set).length) await collections.course_tasks.updateOne({ id: t.id }, { $set: set });
+        if (Object.keys(set).length) ops.push({ updateOne: { filter: { id: t.id }, update: { $set: set } } });
       }
+      if (ops.length) await collections.course_tasks.bulkWrite(ops, { ordered: false });
     }
     await collections.lms_migrations.insertOne({ id: key, ran_at: new Date().toISOString() });
+  }
+
+  /**
+   * One-time: 8 weeks → 6 months (26 weeks, Monday–Friday). Safe to run on a live database:
+   *  - every original task document is kept (same id, so submissions, peer reviews and points stay linked)
+   *    and only its schedule changes (week, day, due_day); its content and any fixed due date are untouched;
+   *  - the new tasks are inserted with a seed_key, so they are never duplicated;
+   *  - tasks the admin added themselves are left as they are;
+   *  - students who already started keep the original 8-week plan for progress and the certificate (plans.js);
+   *  - only the MERN course is touched; other courses (e.g. Full-Stack Java) are not.
+   */
+  async function migrateSixMonths() {
+    const key = "fullstack-mern-v3-6-months";
+    if (await collections.lms_migrations.findOne({ id: key })) return;
+    const now = new Date().toISOString();
+    const course = await collections.courses.findOne({ slug: FULLSTACK_SLUG });
+    if (!course) {
+      await collections.lms_migrations.insertOne({ id: key, ran_at: now, note: "MERN course not found" });
+      return;
+    }
+
+    const existing = await collections.course_tasks.find({ course_id: course.id }).toArray();
+    const done = new Set(existing.map(t => t.seed_key).filter(Boolean));
+    // Snapshot the original tasks before anything moves, so a moved task can't be matched twice.
+    const pool = existing.filter(t => !t.seed_key);
+    const used = new Set();
+    const byOrder = (a, b) => (a.order ?? 0) - (b.order ?? 0) || (a.week ?? 0) - (b.week ?? 0);
+    const legacyProjects = pool.filter(t => t.type === "project").sort(byOrder);
+    const find = (item) => {
+      const l = item.legacy;
+      const free = t => !used.has(t.id);
+      const sameType = pool.filter(t => t.type === l.type && free(t));
+      return sameType.find(t => t.title === item.title)
+        ?? (l.type === "daily" ? sameType.find(t => Number(t.day) === l.day)
+          : l.type === "weekly" ? sameType.find(t => Number(t.week) === l.week)
+          : l.type === "project" ? [legacyProjects[l.index]].find(t => t && free(t))
+          : sameType[0]);
+    };
+
+    const updates = [], inserts = [];
+    for (const { legacy, ...item } of mernPlan()) {
+      if (done.has(item.seed_key)) continue;
+      const schedule = { week: item.week, day: item.day, order: item.order, due_day: item.due_day, seed_key: item.seed_key };
+      const original = legacy ? find({ ...item, legacy }) : null;
+      if (original) {
+        used.add(original.id);
+        const set = { ...schedule, plan_8_week: true, schedule_migrated_at: now };
+        // Content stays as it is (the admin may have edited it); only fill what's missing.
+        if (!original.guide?.hi?.what && item.guide) set.guide = normalizeGuide(item.guide);
+        if (!original.requirements?.screenshots) set["requirements.screenshots"] = item.requirements.screenshots;
+        updates.push({ updateOne: { filter: { id: original.id }, update: { $set: set } } });
+        continue;
+      }
+      inserts.push({
+        ...item, guide: normalizeGuide(item.guide), id: newId(), course_id: course.id,
+        published: true, due_date: "", created_at: now, ...(legacy ? { plan_8_week: true } : {}),
+      });
+    }
+    // Batched so start-up stays fast; duplicates (another server running the same migration) are skipped.
+    if (updates.length) await collections.course_tasks.bulkWrite(updates, { ordered: false });
+    let added = inserts.length;
+    if (inserts.length) {
+      try {
+        await collections.course_tasks.insertMany(inserts, { ordered: false });
+      } catch (error) {
+        const errors = error?.writeErrors ?? [];
+        if (!errors.length || errors.some(e => e.code !== 11000)) throw error;
+        added -= errors.length;
+      }
+    }
+    const moved = updates.length;
+
+    // Course details: 26 weeks always; wording only where it is still the original 8-week text.
+    const set = { task_weeks: MERN_COURSE.task_weeks, six_month_plan_at: now };
+    if (!course.duration || course.duration === LEGACY_COURSE_TEXT.duration) set.duration = MERN_COURSE.duration;
+    if (course.description === LEGACY_COURSE_TEXT.description) set.description = MERN_COURSE.description;
+    if (JSON.stringify(course.syllabus ?? []) === JSON.stringify(LEGACY_COURSE_TEXT.syllabus)) set.syllabus = MERN_COURSE.syllabus;
+    await collections.courses.updateOne({ id: course.id }, { $set: set });
+
+    // Students who already started stay on the original plan (see plans.js); new students get 6 months.
+    const started = await collections.task_submissions.distinct("studentId", { course_id: course.id });
+    const kept = started.length
+      ? (await collections.students.updateMany(
+          { studentId: { $in: started }, [`taskPlans.${course.id}`]: { $exists: false } },
+          { $set: { [`taskPlans.${course.id}`]: LEGACY_PLAN } }
+        )).modifiedCount
+      : 0;
+
+    await collections.lms_migrations.insertOne({
+      id: key, ran_at: now, course_id: course.id, moved, added,
+      untouched_custom_tasks: pool.filter(t => !used.has(t.id)).map(t => t.id),
+      students_on_8_week_plan: kept,
+    });
+    console.log(`MERN 6-month plan: ${moved} original tasks rescheduled, ${added} added, ${kept} students kept on the 8-week plan`);
   }
 
   /** The student's start date for a course: set when the course was assigned, or on first visit. */
@@ -396,14 +502,20 @@ export function createTasks(ctx) {
         const subs = await studentSubs(ok.student.studentId, c);
         const settings = await peer.getSettings();
         const peerInfo = await peer.authorPeerInfo([...subs.values()].filter(s => s.submitted_at));
+        const counted = planTasks(tasks, ok.student, c);
+        const countedIds = new Set(counted.map(t => t.id));
         return send(res, 200, {
-          course: { id: ok.course.id, title: ok.course.title, task_weeks: ok.course.task_weeks ?? [] },
-          start_date: startDate,
-          progress: summarize(tasks, subs),
+          course: { id: ok.course.id, title: ok.course.title, task_weeks: ok.course.task_weeks ?? [], duration: ok.course.duration ?? "" },
+          // Day 1 is the first working day on or after the start date (a weekend start begins on Monday).
+          start_date: firstWorkingDay(startDate),
+          schedule: { working_days: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"], weekends_off: true },
+          plan: planOf(ok.student, c),
+          progress: summarize(counted, subs),
           tasks: tasks.map(t => {
             const sub = subs.get(t.id);
             return taskView(t, sub, startDate, {
               maxShots: settings.screenshots.max_count, peerApplies: peer.peerApplies(t, settings), peer: sub ? peerInfo.get(sub.id) ?? null : null,
+              optional: !countedIds.has(t.id),
             });
           }),
         }), true;
@@ -528,11 +640,21 @@ export function createTasks(ctx) {
             notes: previous.notes ?? "", screenshots: previous.screenshots ?? [],
           };
         }
-        await collections.task_submissions.updateOne(
-          { task_id: e, studentId },
-          { $set: update, $push: push, $setOnInsert: { id: newId(), course_id: c, started_at: now, created_at: now } },
-          { upsert: true }
-        );
+        // Only applies to the record as it was read, so two submissions sent at once can't both count.
+        const guard = previous
+          ? { task_id: e, studentId, status: previous.status, submitted_at: previous.submitted_at ?? null }
+          : { task_id: e, studentId };
+        try {
+          const written = await collections.task_submissions.updateOne(
+            guard,
+            { $set: update, $push: push, $setOnInsert: { id: newId(), course_id: c, started_at: now, created_at: now } },
+            { upsert: !previous }
+          );
+          if (previous && !written.matchedCount) return send(res, 409, { error: "Your submission was just updated. Refresh the page and try again." }), true;
+        } catch (error) {
+          if (error?.code === 11000) return send(res, 409, { error: "Your submission was just updated. Refresh the page and try again." }), true;
+          throw error;
+        }
         let saved = await collections.task_submissions.findOne({ task_id: e, studentId });
         if (peerTask) saved = await peer.onSubmitted(saved, task);
         return send(res, 200, { task: taskView(task, saved, startDate, await viewExtra(saved)) }), true;
@@ -658,6 +780,25 @@ export function createTasks(ctx) {
       return send(res, r.status, r.body), true;
     }
 
+    // POST /api/admin/students/:studentId/task-plan  { course_id, plan: "8-week" | "6-month" }
+    if (a === "admin" && b === "students" && c && d === "task-plan" && parts.length === 6 && method === "POST") {
+      if (!adminOnly()) return true;
+      const studentId = decodeURIComponent(c);
+      const body = await readBody(req);
+      const courseId = isObject(body) ? str(body.course_id, 100) : "";
+      const plan = isObject(body) ? body.plan : "";
+      if (![LEGACY_PLAN, FULL_PLAN].includes(plan)) return send(res, 400, { error: "Choose the 8-week or 6-month plan" }), true;
+      const student = await collections.students.findOne({ studentId });
+      if (!student) return send(res, 404, { error: "Student not found" }), true;
+      if (!assignedCourseIds(student).includes(courseId)) return send(res, 400, { error: "This course is not assigned to the student" }), true;
+      await collections.students.updateOne(
+        { studentId },
+        plan === LEGACY_PLAN ? { $set: { [`taskPlans.${courseId}`]: LEGACY_PLAN } } : { $unset: { [`taskPlans.${courseId}`]: "" } }
+      );
+      await peer.audit("student_task_plan_changed", { studentId, course_id: courseId, details: { plan } }, "admin");
+      return send(res, 200, { studentId, course_id: courseId, plan }), true;
+    }
+
     // GET /api/admin/task-progress?course_id=  — approved-only progress for every student assigned to the course
     if (a === "admin" && b === "task-progress" && parts.length === 4 && method === "GET") {
       if (!adminOnly()) return true;
@@ -668,11 +809,12 @@ export function createTasks(ctx) {
       const subs = await collections.task_submissions.find({ course_id: courseId }).toArray();
       const rows = students.map(s => {
         const mine = subs.filter(x => x.studentId === s.studentId);
-        const summary = summarize(tasks, new Map(mine.map(x => [x.task_id, x])));
+        const summary = summarize(planTasks(tasks, s, courseId), new Map(mine.map(x => [x.task_id, x])));
         const last = mine.map(x => x.submitted_at || x.started_at || "").sort().pop() || null;
+        const start = s.courseStartDates?.[courseId] ?? null;
         return {
           studentId: s.studentId, name: s.name ?? "", email: s.email ?? "",
-          start_date: s.courseStartDates?.[courseId] ?? null, last_activity: last, ...summary
+          start_date: start ? firstWorkingDay(start) : null, plan: planOf(s, courseId), last_activity: last, ...summary
         };
       });
       return send(res, 200, { total_tasks: tasks.length, students: rows }), true;

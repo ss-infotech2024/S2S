@@ -22,6 +22,7 @@ import { learningPaths, type LearningPath, type LearningPathId } from "@/data/le
 import { cn } from "@/lib/utils";
 import SectionHeading from "./SectionHeading";
 import LearningPathArt from "./LearningPathArt";
+import LearningPathCarousel from "./LearningPathCarousel";
 import { Reveal, Stagger, StaggerItem } from "./Reveal";
 
 interface TopCoursesProps {
@@ -83,8 +84,21 @@ export default function TopCourses({ showViewAllButton = true, limit = 3 }: TopC
           icon={Layers}
           title="Industry-ready"
           accent="learning paths"
-          lead="Three in-demand platforms, each taught hands-on — from the fundamentals to the kind of projects you'll be asked about in interviews."
+          lead="Career paths built around the skills companies hire for today — development, data, cloud, AI, security and design, each taught hands-on."
         />
+
+        {/* All 13 learning paths, auto-sliding */}
+        <Reveal className="mb-12">
+          <LearningPathCarousel />
+        </Reveal>
+
+        {/* Featured paths with a full curriculum panel (the hero links here, e.g. /#path-servicenow) */}
+        <Reveal className="mb-5 flex items-end justify-between gap-4">
+          <div>
+            <h3 className="text-lg font-semibold tracking-tight text-foreground">Featured platform tracks</h3>
+            <p className="text-sm text-muted-foreground">Three in-demand platforms, taught from the fundamentals to interview-ready projects.</p>
+          </div>
+        </Reveal>
 
         <Stagger className="grid gap-5 md:grid-cols-2 lg:grid-cols-3 lg:gap-6">
           {learningPaths.slice(0, limit).map((path) => (

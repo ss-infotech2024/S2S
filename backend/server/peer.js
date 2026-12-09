@@ -2,6 +2,7 @@
 // Used by tasks.js. Students are always taken from the session; reviewer and author identities are only
 // ever returned to admins. Upload secrets come from environment variables and are never sent to browsers.
 import crypto from "node:crypto";
+import { addWorkingDays } from "./workdays.js";
 
 export const PEER_TABLES = [
   "peer_review_assignments", "peer_reviews", "student_points_transactions",
@@ -101,6 +102,8 @@ export function uploadSignature(provider, folder) {
   const env = process.env;
   if (provider === "cloudinary") {
     const params = { allowed_formats: IMAGE_FORMATS.join(","), folder, timestamp: Math.floor(Date.now() / 1000) };
+    // Optional signed preset, e.g. one with a maximum file size, so Cloudinary itself refuses oversized files.
+    if (env.CLOUDINARY_UPLOAD_PRESET) params.upload_preset = env.CLOUDINARY_UPLOAD_PRESET;
     return {
       provider, folder,
       upload_url: `https://api.cloudinary.com/v1_1/${env.CLOUDINARY_CLOUD_NAME}/image/upload`,
@@ -185,10 +188,33 @@ function toRawGithub(url) {
   return m ? new URL(`https://raw.githubusercontent.com/${m[1]}/${m[2]}/${m[3]}`) : url;
 }
 
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"];
+
+/** Reads at most limit + 1 bytes of a response body; true when the body is larger than limit. */
+async function bodyLargerThan(r, limit) {
+  if (!r.body) return false;
+  const reader = r.body.getReader();
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return false;
+      size += value.byteLength;
+      if (size > limit) return true;
+    }
+  } finally { reader.cancel().catch(() => {}); }
+}
+
+/**
+ * Opens a screenshot link (following redirects only within the allowed hosts) and checks it is a PNG, JPEG
+ * or WebP image within the size limit. Returns the stable link to store: the first URL, not the redirect
+ * target, because GitHub attachment redirects point at signed URLs that expire within minutes.
+ */
 async function checkImageLink(raw, maxBytes) {
   let url = allowedLink(raw);
   if (!url) throw new EvidenceError(`Screenshot links must be GitHub image links: ${raw.slice(0, 80)}`);
   url = toRawGithub(url);
+  const stable = url.toString();
   for (let hop = 0; hop < 4; hop++) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 8000);
@@ -207,11 +233,14 @@ async function checkImageLink(raw, maxBytes) {
       url = next;
       continue;
     }
+    if (r.status !== 200) { ctrl.abort(); throw new EvidenceError(`Screenshot link is not accessible (HTTP ${r.status}): ${raw.slice(0, 80)}. Is the repository public?`); }
+    const type = String(r.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+    if (!IMAGE_TYPES.includes(type)) { ctrl.abort(); throw new EvidenceError(`Screenshot link must be a PNG, JPG or WebP image: ${raw.slice(0, 80)}`); }
+    const length = r.headers.get("content-length");
+    const tooBig = length !== null ? Number(length) > maxBytes : await bodyLargerThan(r, maxBytes).catch(() => false);
     ctrl.abort();
-    if (r.status !== 200) throw new EvidenceError(`Screenshot link is not accessible (HTTP ${r.status}): ${raw.slice(0, 80)}. Is the repository public?`);
-    if (!String(r.headers.get("content-type")).startsWith("image/")) throw new EvidenceError(`Screenshot link does not point to an image: ${raw.slice(0, 80)}`);
-    if (Number(r.headers.get("content-length")) > maxBytes) throw new EvidenceError(`Screenshot is larger than ${maxBytes / 1024 / 1024} MB: ${raw.slice(0, 80)}`);
-    return url.toString();
+    if (tooBig) throw new EvidenceError(`Screenshot is larger than ${maxBytes / 1024 / 1024} MB: ${raw.slice(0, 80)}`);
+    return stable;
   }
   throw new EvidenceError(`Too many redirects for screenshot link: ${raw.slice(0, 80)}`);
 }
@@ -410,7 +439,8 @@ export function createPeer(ctx) {
       await collections.peer_review_assignments.insertOne({
         id: newId(), submission_id: sub.id, task_id: sub.task_id, course_id: sub.course_id,
         author_id: sub.studentId, reviewer_id: reviewerId, attempt: sub.attempt, status: "pending",
-        assigned_at: now.toISOString(), due_at: new Date(now.getTime() + settings.peer_review.deadline_days * 864e5).toISOString(),
+        // The deadline counts working days, so a review given on Friday isn't due over the weekend.
+        assigned_at: now.toISOString(), due_at: addWorkingDays(now, settings.peer_review.deadline_days).toISOString(),
       });
       await audit("peer_review_assigned", { studentId: reviewerId, submission_id: sub.id, course_id: sub.course_id });
       return true;
@@ -487,8 +517,7 @@ export function createPeer(ctx) {
     const settings = await getSettings();
     const list = await currentAssignments(sub);
     if (list.some(a => a.status === "pending")) return;
-    const started = new Date(sub.peer_review_started_at ?? sub.submitted_at).getTime();
-    const deadlinePassed = Date.now() > started + settings.peer_review.deadline_days * 864e5;
+    const deadlinePassed = Date.now() > addWorkingDays(sub.peer_review_started_at ?? sub.submitted_at, settings.peer_review.deadline_days).getTime();
     const enough = list.filter(a => a.status === "submitted").length >= settings.peer_review.reviewers_per_submission;
     if (!enough && !deadlinePassed && (list.length === 0 || settings.peer_review.fallback === "wait")) return;
     const now = new Date().toISOString();
@@ -510,6 +539,7 @@ export function createPeer(ctx) {
       await audit("peer_review_expired", { studentId: a.reviewer_id, submission_id: a.submission_id, assignment_id: a.id, details: { points: 0 } });
     }
     const settings = await getSettings();
+    // Calendar days are a lower bound for working days; advance() applies the exact working-day deadline.
     const cutoff = new Date(Date.now() - settings.peer_review.deadline_days * 864e5).toISOString();
     const stale = await collections.task_submissions.find({ status: "peer_review", peer_review_started_at: { $lt: cutoff } }, { projection: { id: 1 } }).toArray();
     const ids = new Set([...overdue.map(a => a.submission_id), ...stale.map(s => s.id)]);
@@ -544,7 +574,8 @@ export function createPeer(ctx) {
     const reviews = await collections.peer_reviews.find({ submission_id: sub.id, attempt: sub.attempt, judgement: null }).toArray();
     for (const review of reviews) {
       const chosen = JUDGEMENTS.includes(judgements[review.id]) ? judgements[review.id] : suggestJudgement(action, review);
-      await collections.peer_reviews.updateOne({ id: review.id }, { $set: { judgement: chosen, judged_at: now } });
+      const judged = await collections.peer_reviews.updateOne({ id: review.id, judgement: null }, { $set: { judgement: chosen, judged_at: now } });
+      if (!judged.modifiedCount) continue;
       const inc = chosen === "correct" ? { correct: 1, window_correct: 1 } : chosen === "incorrect" ? { incorrect: 1, window_incorrect: 1 } : { neutral: 1 };
       await updateRep(review.reviewer_id, inc);
       const pts = chosen === "correct" ? settings.points.review_correct : chosen === "incorrect" ? -settings.points.review_incorrect : 0;

@@ -27,6 +27,17 @@ const mock = http.createServer((req, res) => {
   const url = new URL(req.url, MOCK);
   if (url.pathname.startsWith("/img/")) { res.writeHead(200, { "Content-Type": "image/png" }); return res.end(PNG); }
   if (url.pathname === "/page.html") { res.writeHead(200, { "Content-Type": "text/html" }); return res.end("<html></html>"); }
+  // A link that redirects (like github.com/user-attachments → a short-lived signed URL).
+  if (url.pathname.startsWith("/redirect/")) { res.writeHead(302, { Location: `/img/${url.pathname.slice(10)}` }); return res.end(); }
+  if (url.pathname === "/drawing.svg") { res.writeHead(200, { "Content-Type": "image/svg+xml" }); return res.end("<svg/>"); }
+  // An oversized image streamed without a Content-Length header.
+  if (url.pathname === "/chunked/big.png") {
+    res.writeHead(200, { "Content-Type": "image/png", "Transfer-Encoding": "chunked" });
+    const chunk = Buffer.alloc(1024 * 1024);
+    let sent = 0;
+    const pump = () => { while (sent < 7) { sent += 1; if (!res.write(chunk)) return res.once("drain", pump); } res.end(); };
+    return pump();
+  }
   if (url.pathname === "/repos/asha/journey/contents/screens") {
     res.writeHead(200, { "Content-Type": "application/json" });
     return res.end(JSON.stringify([
@@ -152,7 +163,7 @@ test("LMS settings: admin only, upload secrets never returned, unconfigured prov
 test("every MERN daily task has an English and Hinglish guide; tasks without one fall back", async () => {
   const tasks = await tasksOf(ctx.asha);
   const dailies = tasks.filter(t => t.type === "daily");
-  assert.equal(dailies.length, 56);
+  assert.equal(dailies.length, 130);
   for (const t of dailies) {
     assert.ok(t.guide.en.why && t.guide.en.mistakes.length && t.guide.en.screenshots.length, `day ${t.day} English guide`);
     assert.ok(t.guide.hi.what && t.guide.hi.steps.length && t.guide.hi.output, `day ${t.day} Hinglish guide`);
@@ -180,7 +191,7 @@ test("daily tasks need screenshot evidence; GitHub links and folders are checked
 
   assert.match((await send({})).data.error, /at least one screenshot/i);
   assert.equal((await send({ screenshots: [{ source: "github", url: "https://evil.example.com/a.png" }] })).status, 400);
-  assert.match((await send({ screenshots: [{ source: "github", url: `${MOCK}/page.html` }] })).data.error, /does not point to an image/);
+  assert.match((await send({ screenshots: [{ source: "github", url: `${MOCK}/page.html` }] })).data.error, /PNG, JPG or WebP/);
   assert.match((await send({ screenshots: [{ source: "github", url: `${MOCK}/img/missing` }].concat(Array.from({ length: 6 }, (_, i) => shot(`x${i}`))) })).data.error, /at most 5/);
 
   // Preview a GitHub folder before submitting: only the images are picked up.
@@ -315,8 +326,18 @@ test("low accuracy restricts a reviewer (never auto-suspends); admins restore, s
   const list = (await api("/api/admin/reviewers", { headers: admin })).data;
   let row = list.find(r => r.studentId === ctx.wrongReviewer.studentId);
   if (row.status !== "restricted") {
-    const other = (await api(`/api/admin/peer-reviews?course_id=${ctx.mern.id}&status=pending&limit=200`, { headers: admin })).data.items.find(x => x.reviewer_id === ctx.wrongReviewer.studentId);
-    assert.ok(other, "the reviewer has another review to do");
+    let other = (await api(`/api/admin/peer-reviews?course_id=${ctx.mern.id}&status=pending&limit=200`, { headers: admin })).data.items.find(x => x.reviewer_id === ctx.wrongReviewer.studentId);
+    if (!other) {
+      // Reviewers are assigned at random, so give them one more review on undecided work if they have none.
+      const open = (await adminSubs()).find(s => s.studentId !== ctx.wrongReviewer.studentId && ["peer_review", "admin_review"].includes(s.status));
+      assert.ok(open, "there is undecided work to review");
+      other = { id: crypto.randomUUID(), submission_id: open.id };
+      await db.collection("peer_review_assignments").insertOne({
+        id: other.id, submission_id: open.id, task_id: open.task_id, course_id: open.course_id, author_id: open.studentId,
+        reviewer_id: ctx.wrongReviewer.studentId, attempt: open.attempt, status: "pending",
+        assigned_at: new Date().toISOString(), due_at: new Date(Date.now() + 864e5).toISOString(),
+      });
+    }
     await api(`/api/student/peer-reviews/${other.id}`, { method: "POST", cookie: ctx.wrongReviewer.cookie, body: review(1, "suspicious", 1) });
     await api(`/api/admin/task-submissions/${other.submission_id}/review`, { method: "POST", headers: admin, body: { action: "approve" } });
     row = (await api("/api/admin/reviewers", { headers: admin })).data.find(r => r.studentId === ctx.wrongReviewer.studentId);
@@ -346,17 +367,20 @@ test("low accuracy restricts a reviewer (never auto-suspends); admins restore, s
 });
 
 test("changes requested and rejected work can be resubmitted; earlier attempts and reviews are kept", async () => {
-  const sub = (await adminSubs()).find(s => s.task_day === 1 && s.studentId === ctx.kabir.studentId);
-  if (!["changes_requested", "approved", "rejected"].includes(sub.status)) {
+  // Earlier tests approve some day-1 work at random (reviewers are random), so use one that is still open.
+  const sub = (await adminSubs()).find(s => s.task_day === 1 && s.status !== "approved" && s.attempt === 1);
+  assert.ok(sub, "an undecided day-1 submission exists");
+  const student = ctx.students.find(s => s.studentId === sub.studentId);
+  if (!["changes_requested", "rejected"].includes(sub.status)) {
     const r = await api(`/api/admin/task-submissions/${sub.id}/review`, { method: "POST", headers: admin, body: { action: "reject", feedback: "Screenshots are from another project." } });
     assert.equal(r.data.status, "rejected");
     assert.equal(r.data.suspicious, true);
   }
-  const res = await submitDaily(ctx.kabir, 1, { github_url: "https://github.com/kabir/day1-fixed" });
+  const res = await submitDaily(student, 1, { github_url: `https://github.com/${student.handle}/day1-fixed` });
   assert.equal(res.status, 200);
   assert.equal(res.data.task.submission.attempt, 2);
   assert.equal(res.data.task.submission.previous_attempts.length, 1);
-  assert.equal(res.data.task.submission.previous_attempts[0].github_url, `https://github.com/${ctx.kabir.handle}/day1`);
+  assert.equal(res.data.task.submission.previous_attempts[0].github_url, sub.github_url);
 });
 
 test("weekly verification shows identities and stats to admins only; leaderboard counts approved points only", async () => {
@@ -377,4 +401,92 @@ test("weekly verification shows identities and stats to admins only; leaderboard
 
   await api("/api/admin/points/adjust", { method: "POST", headers: admin, body: { studentId: ctx.asha.studentId, points: 5, reason: "Helped classmates", course_id: ctx.mern.id } });
   assert.equal((await api(`/api/admin/points?course_id=${ctx.mern.id}`, { headers: admin })).data.find(r => r.studentId === ctx.asha.studentId).points, 15);
+});
+
+test("screenshot links: the stable link is stored, and SVGs or oversized streamed images are refused", async () => {
+  const t = await daily(ctx.meera, 5);
+  const check = body => api(taskUrl(t.id, "screenshot-links"), { method: "POST", cookie: ctx.meera.cookie, body });
+  const ok = await check({ urls: [`${MOCK}/redirect/proof.png`] });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.data.screenshots[0].url, `${MOCK}/redirect/proof.png`, "keeps the original link, not the redirect target");
+  assert.match((await check({ urls: [`${MOCK}/drawing.svg`] })).data.error, /PNG, JPG or WebP/);
+  assert.match((await check({ urls: [`${MOCK}/chunked/big.png`] })).data.error, /larger than 5 MB/);
+  assert.equal((await check({ urls: ["http://169.254.169.254/latest/meta-data/x.png"] })).status, 400, "other hosts are never fetched");
+});
+
+test("repeated, concurrent and bulk approvals never double-count points or reviewer accuracy", async () => {
+  assert.equal((await submitDaily(ctx.ravi, 4)).status, 200);
+  const sub = (await adminSubs()).find(s => s.task_day === 4 && s.studentId === ctx.ravi.studentId);
+  const list = await assignmentsFor(sub.id);
+  assert.ok(list.length >= 1);
+  for (const a of list) {
+    const reviewer = ctx.students.find(s => s.studentId === a.reviewer_id);
+    assert.equal((await api(`/api/student/peer-reviews/${a.id}`, { method: "POST", cookie: reviewer.cookie, body: review(4, "genuine", 4) })).status, 200);
+  }
+  const before = new Map((await api("/api/admin/reviewers", { headers: admin })).data.map(r => [r.studentId, r]));
+  const approve = () => api(`/api/admin/task-submissions/${sub.id}/review`, { method: "POST", headers: admin, body: { action: "approve" } });
+  const bulk = () => api("/api/admin/task-submissions/bulk-approve", { method: "POST", headers: admin, body: { ids: [sub.id, sub.id] } });
+  const results = await Promise.all([approve(), approve(), approve(), bulk(), bulk()]);
+  const wins = results.slice(0, 3).filter(r => r.status === 200).length + results.slice(3).reduce((n, r) => n + r.data.approved.length, 0);
+  assert.equal(wins, 1, "exactly one approval goes through");
+
+  const tx = (await api(`/api/admin/points/transactions?studentId=${ctx.ravi.studentId}&limit=200`, { headers: admin })).data.items;
+  assert.equal(tx.filter(t => t.kind === "daily_approved" && t.ref === sub.id).length, 1);
+  const after = new Map((await api("/api/admin/reviewers", { headers: admin })).data.map(r => [r.studentId, r]));
+  for (const a of list) {
+    assert.equal(after.get(a.reviewer_id).correct - before.get(a.reviewer_id).correct, 1, "each review is judged once");
+    const theirs = (await api(`/api/admin/points/transactions?studentId=${a.reviewer_id}&limit=200`, { headers: admin })).data.items;
+    assert.equal(theirs.filter(t => t.kind === "review_correct" && t.created_at >= sub.submitted_at).length, 1);
+  }
+});
+
+test("two resubmissions sent at once count as one attempt, and the earlier attempt is kept", async () => {
+  assert.equal((await submitDaily(ctx.ravi, 5)).status, 200);
+  const sub = (await adminSubs()).find(s => s.task_day === 5 && s.studentId === ctx.ravi.studentId);
+  const firstAssignments = await assignmentsFor(sub.id);
+  assert.equal((await api(`/api/admin/task-submissions/${sub.id}/review`, { method: "POST", headers: admin, body: { action: "request_changes", feedback: "Add the form screenshot." } })).status, 200);
+
+  const t = await daily(ctx.ravi, 5);
+  const resubmit = n => api(taskUrl(t.id, "submission"), { method: "POST", cookie: ctx.ravi.cookie, body: { github_url: `https://github.com/${ctx.ravi.handle}/day5-v${n}`, screenshots: [shot(`${ctx.ravi.handle}-5-v${n}`)] } });
+  const statuses = (await Promise.all([resubmit(2), resubmit(3)])).map(r => r.status).sort();
+  assert.deepEqual(statuses, [200, 409]);
+
+  const saved = await db.collection("task_submissions").findOne({ id: sub.id });
+  assert.equal(saved.attempt, 2);
+  assert.equal(saved.attempts.length, 1);
+  assert.equal(saved.attempts[0].feedback, "Add the form screenshot.");
+  assert.equal(saved.attempts[0].screenshots.length, 1, "earlier screenshots are kept");
+  assert.equal(saved.history.filter(h => h.status === "submitted").length, 2);
+  // Reviews of the earlier attempt stay on record (cancelled, never deleted).
+  const old = await db.collection("peer_review_assignments").find({ submission_id: sub.id, attempt: 1 }).toArray();
+  assert.equal(old.length, firstAssignments.length);
+});
+
+test("expired reviews cost the reviewer nothing until the trainer decides, and the work falls back to the trainer", async () => {
+  assert.equal((await submitDaily(ctx.meera, 6)).status, 200);
+  const sub = (await adminSubs()).find(s => s.task_day === 6 && s.studentId === ctx.meera.studentId);
+  const list = await assignmentsFor(sub.id);
+  assert.ok(list.length >= 1);
+  const past = new Date(Date.now() - 864e5 * 10).toISOString();
+  await db.collection("peer_review_assignments").updateMany({ submission_id: sub.id }, { $set: { due_at: past } });
+  await db.collection("task_submissions").updateOne({ id: sub.id }, { $set: { peer_review_started_at: past } });
+  const reviewerIds = list.map(a => a.reviewer_id);
+  const txBefore = await db.collection("student_points_transactions").countDocuments({ studentId: { $in: reviewerIds } });
+  const repBefore = new Map((await api("/api/admin/reviewers", { headers: admin })).data.map(r => [r.studentId, r]));
+
+  await api("/api/student/peer-reviews", { cookie: ctx.meera.cookie }); // any read runs the sweep
+  const now = (await adminSubs()).find(s => s.id === sub.id);
+  assert.equal(now.status, "admin_review");
+  assert.match(now.peer_review_note, /not completed in time/);
+  assert.ok((await db.collection("peer_review_assignments").find({ submission_id: sub.id }).toArray()).every(a => a.status === "expired"));
+  assert.equal(await db.collection("student_points_transactions").countDocuments({ studentId: { $in: reviewerIds } }), txBefore, "no points or penalties for an expired review");
+  const repAfter = new Map((await api("/api/admin/reviewers", { headers: admin })).data.map(r => [r.studentId, r]));
+  for (const id of reviewerIds) {
+    assert.equal(repAfter.get(id).expired - repBefore.get(id).expired, 1);
+    assert.equal(repAfter.get(id).incorrect, repBefore.get(id).incorrect, "accuracy only changes on the trainer's decision");
+  }
+  // A late reviewer can't submit after the deadline, and the trainer can still decide.
+  const late = ctx.students.find(s => s.studentId === reviewerIds[0]);
+  assert.equal((await api(`/api/student/peer-reviews/${list[0].id}`, { method: "POST", cookie: late.cookie, body: review() })).status, 409);
+  assert.equal((await api(`/api/admin/task-submissions/${sub.id}/review`, { method: "POST", headers: admin, body: { action: "approve" } })).status, 200);
 });

@@ -1,6 +1,6 @@
 // Task Reviews — review student task submissions (approve / request changes) and see student-wise progress.
 import { useEffect, useMemo, useState, FormEvent } from "react";
-import { listRows, listTaskSubmissions, reviewTaskSubmission, getTaskProgress, Row, TaskReviewAction } from "./store";
+import { listRows, listTaskSubmissions, reviewTaskSubmission, getTaskProgress, setTaskPlan, Row, TaskReviewAction } from "./store";
 
 const STATUS_LABEL: Record<string, string> = {
   not_started: "Not started", in_progress: "In progress", submitted: "Submitted", peer_review: "In peer review",
@@ -47,6 +47,15 @@ export default function TaskReviews() {
     if (!courseId) return;
     setSubs(null);
     listTaskSubmissions({ course_id: courseId }).then(setSubs).catch((e) => { setSubs([]); say(e.message, 6000); });
+  };
+  const switchPlan = async (s: Row) => {
+    const to = s.plan === "8-week" ? "6-month" : "8-week";
+    const msg = to === "6-month"
+      ? `Move ${s.name || "this student"} to the full 6-month plan? All published tasks will count towards progress and the certificate. Nothing they submitted is lost.`
+      : `Keep ${s.name || "this student"} on the original 8-week plan? Only the original tasks will count; the rest become optional.`;
+    if (!confirm(msg)) return;
+    try { await setTaskPlan(s.studentId, courseId, to); say(`Moved to the ${to} plan`); loadProgress(); }
+    catch (e) { say(e instanceof Error ? e.message : "Could not change the plan", 6000); }
   };
   const loadProgress = () => {
     if (!courseId) return;
@@ -106,13 +115,17 @@ export default function TaskReviews() {
           {progress && (
             <table>
               <thead>
-                <tr><th>Student</th><th>Started</th><th>Approved</th><th>Progress</th><th>Daily</th><th>Weekly</th><th>Projects</th><th>Final</th><th>To review</th><th>Changes</th><th>Last activity</th></tr>
+                <tr><th>Student</th><th>Day 1</th><th>Plan</th><th>Approved</th><th>Progress</th><th>Daily</th><th>Weekly</th><th>Projects</th><th>Final</th><th>To review</th><th>Changes</th><th>Last activity</th></tr>
               </thead>
               <tbody>
                 {progress.students.sort((a, b) => b.percent - a.percent).map((s) => (
                   <tr key={s.studentId}>
                     <td><b>{s.name || "Student"}</b><div className="crm-none">{s.email} · {s.studentId}</div></td>
                     <td>{s.start_date ?? "—"}</td>
+                    <td>
+                      <span className={`tag${s.plan === "8-week" ? " t-under_review" : ""}`}>{s.plan === "8-week" ? "8-week (original)" : "6-month"}</span>
+                      <button className="linkish" onClick={() => switchPlan(s)} style={{ marginLeft: 6 }}>{s.plan === "8-week" ? "Move to 6-month" : "Keep on 8-week"}</button>
+                    </td>
                     <td>{s.approved}/{s.total}</td>
                     <td style={{ minWidth: 120 }}>
                       <div className="pbar"><i style={{ width: `${s.percent}%` }} /></div>

@@ -5,6 +5,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import PDFDocument from "pdfkit";
+import { planTasks } from "./plans.js";
 
 export const LMS_TABLES = [
   "assignments", "assignment_submissions", "lesson_progress", "certificates", "files"
@@ -263,7 +264,9 @@ export function createLms(ctx) {
     // every weekly assignment, major project and the final project approved.
     let taskProgress = null;
     if (course.tasks_enabled === true) {
-      const tasks = await collections.course_tasks.find({ course_id: course.id, published: { $ne: false } }).toArray();
+      // Students kept on the original 8-week plan are measured against its tasks only (plans.js).
+      const student = await collections.students.findOne({ studentId });
+      const tasks = planTasks(await collections.course_tasks.find({ course_id: course.id, published: { $ne: false } }).toArray(), student, course.id);
       const approved = new Set(
         (await collections.task_submissions.find({ studentId, course_id: course.id, status: "approved" }).toArray())
           .map(s => s.task_id)

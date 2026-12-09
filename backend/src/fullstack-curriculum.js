@@ -422,3 +422,6 @@ export function fullstackTasks(courseId, makeId) {
   }));
   return tasks;
 }
+
+// The original 8-week content, reused by the 26-week (6-month) curriculum in src/mern-6-months/.
+export { DAILY as LEGACY_DAILY, WEEKLY as LEGACY_WEEKLY, MAJOR as LEGACY_MAJOR, FINAL as LEGACY_FINAL };

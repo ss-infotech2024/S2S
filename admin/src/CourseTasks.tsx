@@ -46,9 +46,14 @@ const reqShort = (r: Row = {}) =>
   LINKS.map((l) => (r[l.key] === "required" ? l.key === "live_url" ? "Live" : l.key === "github" ? "GitHub" : "LinkedIn" : ""))
     .filter(Boolean).join(" · ") || "—";
 
+// Tasks follow a Monday–Friday calendar: 5 working days a week, weekends skipped (backend/server/workdays.js).
+const WORKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri"];
+const weekdayOf = (day: number) => WORKDAYS[(Math.max(1, Number(day) || 1) - 1) % 5];
+const firstDayOf = (week: number) => (week - 1) * 5 + 1;
+
 const blank = (course_id: string, type = "daily", week = 1): Row => ({
-  course_id, type, week, day: type === "daily" ? (week - 1) * 7 + 1 : null, title: "", topic: "", description: "",
-  instructions: [], expected_output: "", difficulty: "Beginner", due_day: type === "daily" ? (week - 1) * 7 + 1 : week * 7,
+  course_id, type, week, day: type === "daily" ? firstDayOf(week) : null, title: "", topic: "", description: "",
+  instructions: [], expected_output: "", difficulty: "Beginner", due_day: type === "daily" ? firstDayOf(week) : week * 5,
   due_date: "", order: 0, published: true,
   requirements: type === "daily" || type === "weekly"
     ? { github: "required", live_url: "optional", linkedin: "optional", screenshots: type === "daily" ? "required" : "optional" }
@@ -123,7 +128,7 @@ export default function CourseTasks() {
   return (
     <>
       <header className="bar">
-        <h2>Course Tasks <small>{courseTasks.length}</small></h2>
+        <h2>Course Tasks <small>{courseTasks.length}{course?.duration ? ` · ${course.duration}` : ""}{weeks.length ? ` · ${weeks.length} weeks` : ""}</small></h2>
         <select value={courseId} onChange={(e) => { setParams({ course: e.target.value }); setWeek(""); }} aria-label="Course">
           {courses.map((c) => <option key={c.id} value={c.id}>{c.title}{c.tasks_enabled ? "" : " (tasks off)"}</option>)}
         </select>
@@ -138,6 +143,12 @@ export default function CourseTasks() {
         </div>
       )}
 
+      {course?.tasks_enabled && (
+        <p className="crm-none schedule-note">
+          Schedule: Monday–Friday (5 working days a week). Saturdays and Sundays are holidays — they are never counted in due dates
+          or peer review deadlines. Day 1 is each student's first working day; a weekend start begins on the following Monday.
+        </p>
+      )}
       <div className="cm-tools">
         <div className="cm-tabs" role="tablist" aria-label="Section">
           {[{ key: "all", label: "All" }, ...TYPES].map((t) => (
@@ -158,14 +169,17 @@ export default function CourseTasks() {
           <tbody>
             {list.map((r) => (
               <tr key={r.id} className={r.published === false ? "muted" : ""}>
-                <td>{r.type === "daily" ? `W${r.week} · Day ${r.day}` : `Week ${r.week}`}</td>
+                <td>{r.type === "daily" ? `W${r.week} · Day ${r.day} · ${weekdayOf(r.day)}` : `Week ${r.week}`}</td>
                 <td><button className="linkish" onClick={() => setEditing(r)}>{r.title}</button><div className="crm-none">{r.topic}</div></td>
                 <td>{typeLabel(r.type)}</td>
                 <td>{r.difficulty}</td>
-                <td>{r.due_date || `Day ${r.due_day}`}</td>
+                <td>{r.due_date ? `${r.due_date} (fixed)` : `Working day ${r.due_day} · ${weekdayOf(r.due_day)}`}</td>
                 <td>{reqShort(r.requirements)}</td>
                 <td>{subCount(r.id) || "—"}</td>
-                <td><span className={`tag${r.published !== false ? " on" : ""}`}>{r.published !== false ? "Published" : "Hidden"}</span></td>
+                <td>
+                  <span className={`tag${r.published !== false ? " on" : ""}`}>{r.published !== false ? "Published" : "Hidden"}</span>
+                  {r.plan_8_week && <span className="tag" title="Part of the original 8-week plan (counts for students kept on that plan)" style={{ marginLeft: 4 }}>8-week</span>}
+                </td>
                 <td className="act">
                   <button onClick={() => setEditing(r)}>Edit</button>
                   <button onClick={() => save({ ...r, published: r.published === false })}>{r.published === false ? "Publish" : "Unpublish"}</button>
@@ -213,7 +227,7 @@ function TaskForm({ row, weekTitle, onSave, onClose }: { row: Row; weekTitle: (n
       ...rest,
       week: weekN,
       day: v.type === "daily" ? Number(v.day) : null,
-      due_day: Number(v.due_day) || (v.type === "daily" ? Number(v.day) : weekN * 7),
+      due_day: Number(v.due_day) || (v.type === "daily" ? Number(v.day) : weekN * 5),
       order: Number(v.order) || 0,
       instructions: String(instructionsText ?? "").split("\n").map((x) => x.trim()).filter(Boolean),
       guide: guideOut(guideText),
@@ -234,7 +248,9 @@ function TaskForm({ row, weekTitle, onSave, onClose }: { row: Row; weekTitle: (n
             {weekTitle(Number(v.week)) && <em>{weekTitle(Number(v.week))}</em>}
           </label>
           {v.type === "daily" && (
-            <label><span>Day number <i>*</i></span><input type="number" min={1} value={v.day ?? ""} onChange={(e) => set("day", e.target.value)} /></label>
+            <label><span>Day number <i>*</i></span><input type="number" min={1} value={v.day ?? ""} onChange={(e) => set("day", e.target.value)} />
+              <em>Working day {v.day || "?"} · {weekdayOf(v.day)} (week {Math.ceil((Number(v.day) || 1) / 5)})</em>
+            </label>
           )}
           <label>Difficulty
             <select value={v.difficulty} onChange={(e) => set("difficulty", e.target.value)}>
@@ -248,9 +264,9 @@ function TaskForm({ row, weekTitle, onSave, onClose }: { row: Row; weekTitle: (n
         <label>Instructions<textarea rows={6} value={v.instructionsText} onChange={(e) => set("instructionsText", e.target.value)} /><em>One step per line.</em></label>
         <label>Expected output<textarea rows={2} value={v.expected_output ?? ""} onChange={(e) => set("expected_output", e.target.value)} /></label>
         <div className="fgrid">
-          <label>Due — days after the student starts
+          <label>Due — working day of the course
             <input type="number" min={1} value={v.due_day ?? ""} onChange={(e) => set("due_day", e.target.value)} />
-            <em>Day 1 is the student's start date.</em>
+            <em>Counts Monday–Friday only. Day 1 is the student's first working day; weekly work is usually due on day week × 5 (Friday).</em>
           </label>
           <label>Or a fixed due date
             <input type="date" value={v.due_date ?? ""} onChange={(e) => set("due_date", e.target.value)} />

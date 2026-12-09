@@ -88,7 +88,7 @@ export default function LmsSettings() {
           </div>
           <div className="fgrid">
             <Num label="Reviewers per submission" min={1} max={5} value={s.peer_review.reviewers_per_submission} onChange={(n) => set("peer_review", "reviewers_per_submission", n)} />
-            <Num label="Review deadline (days)" min={1} max={30} value={s.peer_review.deadline_days} onChange={(n) => set("peer_review", "deadline_days", n)} />
+            <Num label="Review deadline (working days)" hint="Saturdays and Sundays are not counted." min={1} max={30} value={s.peer_review.deadline_days} onChange={(n) => set("peer_review", "deadline_days", n)} />
           </div>
           <label>If not enough classmates submitted the same task
             <select value={s.peer_review.fallback} onChange={(e) => set("peer_review", "fallback", e.target.value)}>

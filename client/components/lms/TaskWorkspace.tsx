@@ -53,6 +53,9 @@ const LINKS = [
 
 const dateText = (v: string) =>
   v ? new Date(`${v.slice(0, 10)}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "";
+// Due dates are always working days; showing the weekday makes the Monday–Friday rhythm visible.
+const dueText = (v: string) =>
+  v ? new Date(`${v.slice(0, 10)}T00:00:00`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" }) : "";
 const dateTimeText = (v: string) =>
   new Date(v).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
@@ -108,20 +111,21 @@ export default function TaskWorkspace({ courseId, tab, onTab, onAuthError }: {
   // The next thing to work on: earliest-due task that isn't approved and isn't waiting on a review.
   const next = useMemo(
     () => tasks.filter((t) => ["not_started", "in_progress", "changes_requested", "rejected"].includes(t.status))
-      .sort((a, b) => (a.due_date || "9").localeCompare(b.due_date || "9") || a.order - b.order)[0],
+      .sort((a, b) => Number(!!a.optional) - Number(!!b.optional) || (a.due_date || "9").localeCompare(b.due_date || "9") || a.order - b.order)[0],
     [tasks],
   );
   const activeWeek = week ?? next?.week ?? weeks[0] ?? 1;
   // Recomputed from the task list so it updates as soon as the student starts or submits a task.
+  // Optional (extra) tasks don't count, matching the server's progress and certificate rules.
   const progress = useMemo<TaskProgress>(() => {
     const byType = { daily: { total: 0, approved: 0 }, weekly: { total: 0, approved: 0 }, project: { total: 0, approved: 0 }, final: { total: 0, approved: 0 } };
     const byStatus = Object.fromEntries(STATUS_KEYS.map((k) => [k, 0])) as Record<TaskStatus, number>;
-    tasks.forEach((t) => {
+    tasks.filter((t) => !t.optional).forEach((t) => {
       byType[t.type].total += 1;
       if (t.status === "approved") byType[t.type].approved += 1;
       byStatus[t.status] += 1;
     });
-    const total = tasks.length;
+    const total = tasks.filter((t) => !t.optional).length;
     return { total, approved: byStatus.approved, percent: total ? Math.round((byStatus.approved / total) * 100) : 0, byType, byStatus };
   }, [tasks]);
   const openTask = tasks.find((t) => t.id === openId) ?? null;
@@ -189,9 +193,20 @@ export default function TaskWorkspace({ courseId, tab, onTab, onAuthError }: {
                   );
                 })}
               </div>
-              <p className="mt-5 flex items-center gap-1.5 text-xs text-slate-500">
-                <CalendarDays className="h-3.5 w-3.5" /> Your program started on {dateText(data.start_date)}. Due dates count from this day.
+              <p className="mt-5 flex items-start gap-1.5 text-xs text-slate-500">
+                <CalendarDays className="mt-px h-3.5 w-3.5 shrink-0" />
+                <span>
+                  Day 1 of your {data.course.duration ? `${data.course.duration.toLowerCase()} ` : ""}program was {dueText(data.start_date)}.
+                  Tasks are due Monday to Friday — Saturdays and Sundays are holidays and are never counted.
+                </span>
               </p>
+              {data.plan === "8-week" && (
+                <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  You started on the original 8-week plan, so your progress and certificate count those tasks only. Tasks marked
+                  <span className="mx-1 rounded bg-amber-100 px-1 font-semibold">Extra</span>
+                  are optional practice from the new 6-month plan.
+                </p>
+              )}
             </section>
 
             <section className="space-y-4">
@@ -348,7 +363,8 @@ function TaskRow({ task: t, onOpen, label }: { task: CourseTask; onOpen: () => v
           <span className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
             <span>{t.topic}</span>
             <span className={cn("rounded px-1.5 py-0.5 font-medium", DIFFICULTY_CLS[t.difficulty])}>{t.difficulty}</span>
-            {t.due_date && <span className={cn("inline-flex items-center gap-1", t.overdue && "font-semibold text-rose-600")}>{t.overdue && <AlertTriangle className="h-3 w-3" />}Due {dateText(t.due_date)}</span>}
+            {t.optional && <span className="rounded bg-amber-100 px-1.5 py-0.5 font-semibold text-amber-800" title="Optional: not counted in your plan">Extra</span>}
+            {t.due_date && <span className={cn("inline-flex items-center gap-1", t.overdue && "font-semibold text-rose-600")}>{t.overdue && <AlertTriangle className="h-3 w-3" />}Due {dueText(t.due_date)}</span>}
           </span>
         </span>
         <StatusBadge status={t.status} />
