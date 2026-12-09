@@ -406,3 +406,27 @@ tr.muted td{opacity:.55}
 .lms-row.links a{font-weight:600;color:var(--blue)}
 ol.history{margin:6px 0 0;padding-left:18px;font-size:13px;color:var(--mute)}
 .pbar{height:6px;border-radius:99px;background:#e8edf4;overflow:hidden}.pbar i{display:block;height:100%;background:var(--grad)}
+/* Peer review, weekly verification, points and LMS settings */
+.tag.t-peer_review{background:#e0f2fe;color:#075985}.tag.t-admin_review{background:#ede9fe;color:#5b21b6}.tag.t-rejected{background:#fecdca;color:#912018}
+.settings-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px;align-items:start}
+.settings-grid h3{margin:0;font-size:16px}.settings-grid>.row{grid-column:1/-1;position:static;background:none}
+.wv-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:0 0 16px}
+.wv-stat{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column}
+.wv-stat b{font-size:22px;color:var(--navy)}.wv-stat span{font-size:12px;color:var(--mute)}
+details.lms-box{margin:0 0 16px}details.lms-box summary{cursor:pointer}
+table.wv-matrix th,table.wv-matrix td{padding:8px 10px;text-align:center}table.wv-matrix td:first-child,table.wv-matrix th:first-child{text-align:left}
+.dot{display:inline-block;width:12px;height:12px;border-radius:99px;background:#e2e8f0;vertical-align:middle}
+.dot.d-approved{background:#16a34a}.dot.d-admin_review,.dot.d-submitted,.dot.d-under_review{background:#7c3aed}.dot.d-peer_review{background:#0ea5e9}
+.dot.d-changes_requested{background:#f59e0b}.dot.d-rejected{background:#dc2626}.dot.d-in_progress{background:#93c5fd}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px}
+.shots{display:flex;flex-wrap:wrap;gap:8px}
+.shots img{width:132px;height:88px;object-fit:cover;border-radius:8px;border:1px solid var(--line);background:#f8fafc}
+.lms-sub.suspicious{border-color:#fda29b;box-shadow:inset 4px 0 0 #dc2626}
+.lms-sub td{white-space:normal;vertical-align:top}
+.lms-row>input[type=checkbox]{flex:0 0 auto;min-width:0;width:auto}
+td.actions{max-width:none}td.actions button{margin:2px 6px 2px 0}
+.points-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:16px;align-items:start;margin-top:12px}
+.points-layout tr.sel td{background:#eef4ff}
+.points-layout .lms-box table td{white-space:normal}
+fieldset.guide-edit{grid-template-columns:1fr}
+@media (max-width:900px){.points-layout{grid-template-columns:1fr}.settings-grid{grid-template-columns:1fr}}

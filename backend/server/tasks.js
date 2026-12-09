@@ -5,12 +5,25 @@ import crypto from "node:crypto";
 import {
   FULLSTACK_SLUG, FULLSTACK_COURSE, COMING_SOON_COURSES, EXISTING_COMING_SOON_SLUGS, fullstackTasks
 } from "../src/fullstack-curriculum.js";
+import { DAILY_GUIDES } from "../src/fullstack-guides.js";
+import { createPeer, PEER_TABLES, EvidenceError, uploadSignature } from "./peer.js";
 
-export const TASK_TABLES = ["course_tasks", "task_submissions", "lms_migrations"];
+export const TASK_TABLES = ["course_tasks", "task_submissions", "lms_migrations", ...PEER_TABLES];
 
 export const TASK_TYPES = ["daily", "weekly", "project", "final"];
 export const COURSE_STATUSES = ["available", "coming_soon", "inactive"];
-export const SUBMISSION_STATUSES = ["in_progress", "submitted", "under_review", "changes_requested", "approved"];
+export const SUBMISSION_STATUSES = [
+  "in_progress", "submitted", "peer_review", "admin_review", "under_review", "changes_requested", "approved", "rejected",
+];
+// Statuses where the student has handed the work in (the task is no longer "overdue").
+const HANDED_IN = ["submitted", "peer_review", "admin_review", "under_review", "approved"];
+// The work can't be changed while it is being reviewed (rule: screenshots are locked once review begins).
+const LOCKED = {
+  approved: "This task is already approved.",
+  under_review: "Your submission is being reviewed. You can resubmit if changes are requested.",
+  peer_review: "Your submission is in peer review. You can resubmit if changes are requested.",
+  admin_review: "Your submission is waiting for your trainer's review. You can resubmit if changes are requested.",
+};
 const REQUIREMENT_LEVELS = ["required", "optional", "not_needed"];
 const DIFFICULTIES = ["Beginner", "Intermediate", "Advanced"];
 const LINK_FIELDS = { github: "github_url", live_url: "live_url", linkedin: "linkedin_url" };
@@ -52,6 +65,23 @@ const cleanLines = value =>
   (Array.isArray(value) ? value : typeof value === "string" ? value.split("\n") : [])
     .map(v => str(v, 1000)).filter(Boolean).slice(0, 50);
 
+/** Detailed explanation of a task: extra English sections and a full Hinglish version. */
+export function normalizeGuide(guide) {
+  const g = guide && typeof guide === "object" ? guide : {};
+  const en = g.en && typeof g.en === "object" ? g.en : {};
+  const hi = g.hi && typeof g.hi === "object" ? g.hi : {};
+  return {
+    en: {
+      why: str(en.why, 2000), concepts: cleanLines(en.concepts), screenshots: cleanLines(en.screenshots),
+      github: str(en.github, 1000), mistakes: cleanLines(en.mistakes),
+    },
+    hi: {
+      what: str(hi.what, 3000), why: str(hi.why, 2000), concepts: cleanLines(hi.concepts), steps: cleanLines(hi.steps),
+      output: str(hi.output, 2000), screenshots: cleanLines(hi.screenshots), github: str(hi.github, 1000), mistakes: cleanLines(hi.mistakes),
+    },
+  };
+}
+
 /** Shape-checks a task written through the admin routes. Returns an error message or "". */
 export function normalizeTask(row) {
   row.title = str(row.title, 200);
@@ -78,6 +108,9 @@ export function normalizeTask(row) {
   row.requirements = Object.fromEntries(Object.keys(LINK_FIELDS).map(k => [
     k, REQUIREMENT_LEVELS.includes(req[k]) ? req[k] : k === "github" ? "required" : "optional"
   ]));
+  // Screenshot evidence: required for daily tasks unless the admin says otherwise.
+  row.requirements.screenshots = REQUIREMENT_LEVELS.includes(req.screenshots) ? req.screenshots : row.type === "daily" ? "required" : "optional";
+  if ("guide" in row) row.guide = normalizeGuide(row.guide);
   return "";
 }
 
@@ -93,12 +126,23 @@ const addDays = (isoDate, days) => {
 export const taskDueDate = (task, startDate) =>
   task.due_date || (startDate ? addDays(startDate, Math.max(1, Number(task.due_day) || 1) - 1) : "");
 
+const screenshotView = list => (list ?? []).map(x => ({
+  id: x.id, url: x.url, source: x.source, provider: x.provider,
+  public_id: x.public_id ?? null, file_id: x.file_id ?? null, uploaded_at: x.uploaded_at ?? null,
+}));
+
 const submissionView = s => s && ({
   status: s.status,
   github_url: s.github_url ?? "",
   live_url: s.live_url ?? "",
   linkedin_url: s.linkedin_url ?? "",
   notes: s.notes ?? "",
+  screenshots: screenshotView(s.screenshots),
+  points_awarded: s.points_awarded ?? 0,
+  previous_attempts: (s.attempts ?? []).map(p => ({
+    attempt: p.attempt, submitted_at: p.submitted_at, status: p.status, feedback: p.feedback ?? "",
+    github_url: p.github_url ?? "", screenshots: screenshotView(p.screenshots),
+  })),
   attempt: s.attempt ?? 0,
   started_at: s.started_at ?? null,
   submitted_at: s.submitted_at ?? null,
@@ -108,7 +152,61 @@ const submissionView = s => s && ({
   history: (s.history ?? []).map(h => ({ status: h.status, at: h.at, feedback: h.feedback ?? "", attempt: h.attempt ?? null })),
 });
 
-function taskView(task, sub, startDate) {
+const LEVEL_TEXT = {
+  en: { required: "required", optional: "optional" },
+  hi: { required: "dena zaroori hai", optional: "optional hai" },
+};
+/** Submission requirements as sentences, in English and Hinglish. */
+function requirementLines(req = {}, type, maxShots) {
+  const items = [
+    ["github", "GitHub repository link", "GitHub repository ka link"],
+    ["live_url", "Live project URL", "Live project ka URL"],
+    ["linkedin", "LinkedIn post URL", "LinkedIn post ka URL"],
+  ];
+  const shots = req.screenshots ?? (type === "daily" ? "required" : "optional");
+  const en = [], hi = [];
+  for (const [k, e, h] of items) {
+    const level = req[k] ?? (k === "github" ? "required" : "optional");
+    if (level === "not_needed") continue;
+    en.push(`${e} — ${LEVEL_TEXT.en[level]}`);
+    hi.push(`${h} ${LEVEL_TEXT.hi[level]}`);
+  }
+  if (shots !== "not_needed") {
+    en.push(`Screenshots of your work — ${shots} (up to ${maxShots})`);
+    hi.push(`Apne kaam ke screenshots ${LEVEL_TEXT.hi[shots]} (zyada se zyada ${maxShots})`);
+  }
+  return { en, hi };
+}
+
+/** English guide built from the task itself plus its extra sections; Hinglish from the stored version, or a fallback. */
+function guideView(task, maxShots) {
+  const en = task.guide?.en ?? {};
+  const hi = task.guide?.hi ?? {};
+  const req = requirementLines(task.requirements, task.type, maxShots);
+  const english = {
+    what: task.description ?? "", why: en.why ?? "", concepts: en.concepts ?? [], steps: task.instructions ?? [],
+    output: task.expected_output ?? "", screenshots: en.screenshots ?? [], github: en.github ?? "", mistakes: en.mistakes ?? [],
+    submission: req.en,
+  };
+  const hasHinglish = !!(hi.what && hi.steps?.length);
+  const hinglish = hasHinglish
+    ? { ...hi, concepts: hi.concepts?.length ? hi.concepts : english.concepts, submission: req.hi }
+    : {
+        // Fallback until the trainer adds a Hinglish version: explain in simple words and keep the English steps.
+        what: `Is task ka naam hai "${task.title}". ${task.description ?? ""}`.trim(),
+        why: english.why,
+        concepts: english.concepts,
+        steps: english.steps,
+        output: english.output,
+        screenshots: english.screenshots,
+        github: english.github,
+        mistakes: english.mistakes,
+        submission: req.hi,
+      };
+  return { en: english, hi: hinglish, hi_fallback: !hasHinglish };
+}
+
+function taskView(task, sub, startDate, extra = {}) {
   const due = taskDueDate(task, startDate);
   const status = sub?.status ?? "not_started";
   return {
@@ -124,10 +222,13 @@ function taskView(task, sub, startDate) {
     expected_output: task.expected_output ?? "",
     difficulty: task.difficulty ?? "Beginner",
     due_date: due,
-    overdue: !!due && due < dateOnly(Date.now()) && !["submitted", "under_review", "approved"].includes(status),
-    requirements: task.requirements ?? {},
+    overdue: !!due && due < dateOnly(Date.now()) && !HANDED_IN.includes(status),
+    requirements: { ...(task.requirements ?? {}), screenshots: task.requirements?.screenshots ?? (task.type === "daily" ? "required" : "optional") },
     status,
     submission: submissionView(sub),
+    guide: task.type === "daily" || task.guide ? guideView(task, extra.maxShots ?? 5) : null,
+    peer: extra.peer ?? null,
+    peer_review: !!extra.peerApplies,
   };
 }
 
@@ -139,7 +240,7 @@ const sortTasks = (a, b) =>
 /** Approved-only progress, overall and per task type. */
 export function summarize(tasks, subsByTask) {
   const byType = Object.fromEntries(TASK_TYPES.map(t => [t, { total: 0, approved: 0 }]));
-  const byStatus = { not_started: 0, in_progress: 0, submitted: 0, under_review: 0, changes_requested: 0, approved: 0 };
+  const byStatus = Object.fromEntries(["not_started", ...SUBMISSION_STATUSES].map(k => [k, 0]));
   for (const t of tasks) {
     const status = subsByTask.get(t.id)?.status ?? "not_started";
     byType[t.type].total += 1;
@@ -167,8 +268,20 @@ function checkLink(kind, value) {
 
 export function createTasks(ctx) {
   const { collections, send, readBody, isObject, isAdmin, getSessionStudent, assignedCourseIds } = ctx;
+  const peer = createPeer(ctx);
+
+  // Simple per-student limit on upload signatures and link checks (both cost a network call).
+  const recent = new Map();
+  const rateLimited = (studentId, max = 40) => {
+    const now = Date.now();
+    const list = (recent.get(studentId) ?? []).filter(t => now - t < 3600_000);
+    list.push(now);
+    recent.set(studentId, list);
+    return list.length > max;
+  };
 
   async function setup() {
+    await peer.setup();
     await collections.course_tasks.createIndex({ course_id: 1, type: 1, week: 1, day: 1 });
     await collections.task_submissions.createIndex({ task_id: 1, studentId: 1 }, { unique: true });
     await collections.task_submissions.createIndex({ course_id: 1, status: 1 });
@@ -179,6 +292,11 @@ export function createTasks(ctx) {
    * Recorded in lms_migrations so it never runs again and never overwrites admin edits.
    */
   async function migrate() {
+    await migrateV1();
+    await migrateGuides();
+  }
+
+  async function migrateV1() {
     const key = "fullstack-mern-v1";
     if (await collections.lms_migrations.findOne({ id: key })) return;
     const now = new Date().toISOString();
@@ -205,6 +323,25 @@ export function createTasks(ctx) {
       { $set: { status: "coming_soon" } }
     );
     await collections.lms_migrations.insertOne({ id: key, ran_at: now });
+  }
+
+  /**
+   * One-time: attach the English/Hinglish guides and screenshot requirements to the MERN tasks.
+   * Only fills what is missing, so tasks the admin already edited keep their content.
+   */
+  async function migrateGuides() {
+    const key = "fullstack-mern-v2-guides";
+    if (await collections.lms_migrations.findOne({ id: key })) return;
+    const course = await collections.courses.findOne({ slug: FULLSTACK_SLUG });
+    if (course) {
+      for (const t of await collections.course_tasks.find({ course_id: course.id }).toArray()) {
+        const set = {};
+        if (!t.requirements?.screenshots) set["requirements.screenshots"] = t.type === "daily" ? "required" : "optional";
+        if (t.type === "daily" && !t.guide && DAILY_GUIDES[t.day]) set.guide = normalizeGuide(DAILY_GUIDES[t.day]);
+        if (Object.keys(set).length) await collections.course_tasks.updateOne({ id: t.id }, { $set: set });
+      }
+    }
+    await collections.lms_migrations.insertOne({ id: key, ran_at: new Date().toISOString() });
   }
 
   /** The student's start date for a course: set when the course was assigned, or on first visit. */
@@ -253,18 +390,26 @@ export function createTasks(ctx) {
       if (parts.length === 6 && method === "GET") {
         const ok = await studentTaskCourse(req, res, c);
         if (!ok) return true;
+        await peer.sweep();
         const startDate = await startDateFor(ok.student, c);
         const tasks = (await publishedTasks(c)).sort(sortTasks);
         const subs = await studentSubs(ok.student.studentId, c);
+        const settings = await peer.getSettings();
+        const peerInfo = await peer.authorPeerInfo([...subs.values()].filter(s => s.submitted_at));
         return send(res, 200, {
           course: { id: ok.course.id, title: ok.course.title, task_weeks: ok.course.task_weeks ?? [] },
           start_date: startDate,
           progress: summarize(tasks, subs),
-          tasks: tasks.map(t => taskView(t, subs.get(t.id), startDate)),
+          tasks: tasks.map(t => {
+            const sub = subs.get(t.id);
+            return taskView(t, sub, startDate, {
+              maxShots: settings.screenshots.max_count, peerApplies: peer.peerApplies(t, settings), peer: sub ? peerInfo.get(sub.id) ?? null : null,
+            });
+          }),
         }), true;
       }
 
-      if (e && parts.length === 8 && method === "POST" && (f === "start" || f === "submission")) {
+      if (e && parts.length === 8 && method === "POST" && ["start", "submission", "upload-signature", "screenshot-links"].includes(f)) {
         const ok = await studentTaskCourse(req, res, c);
         if (!ok) return true;
         const task = await collections.course_tasks.findOne({ id: e, course_id: c, published: { $ne: false } });
@@ -272,6 +417,43 @@ export function createTasks(ctx) {
         const studentId = ok.student.studentId;
         const startDate = await startDateFor(ok.student, c);
         const now = new Date().toISOString();
+        const settings = await peer.getSettings();
+        const peerTask = peer.peerApplies(task, settings);
+        const viewExtra = async saved => ({
+          maxShots: settings.screenshots.max_count, peerApplies: peerTask,
+          peer: saved?.submitted_at ? (await peer.authorPeerInfo([saved])).get(saved.id) ?? null : null,
+        });
+        const current = await collections.task_submissions.findOne({ task_id: e, studentId });
+        const lockedReason = current && (LOCKED[current.status] || (current.status === "submitted" && peerTask ? LOCKED.peer_review : ""));
+
+        // POST .../tasks/:tid/upload-signature — short-lived credentials for one direct upload (no secrets returned)
+        if (f === "upload-signature") {
+          const provider = peer.activeProvider(settings);
+          if (provider === "none") return send(res, 503, { error: "Direct upload is not set up. Use GitHub screenshot links instead." }), true;
+          if (lockedReason) return send(res, 409, { error: lockedReason }), true;
+          if (rateLimited(studentId)) return send(res, 429, { error: "Too many uploads in a short time. Please wait a while." }), true;
+          return send(res, 200, {
+            ...uploadSignature(provider, peer.uploadFolder(studentId, task.id)),
+            max_size_mb: settings.screenshots.max_size_mb, max_count: settings.screenshots.max_count, formats: ["jpg", "jpeg", "png", "webp"],
+          }), true;
+        }
+
+        // POST .../tasks/:tid/screenshot-links — check GitHub screenshot links before submitting (shows previews)
+        if (f === "screenshot-links") {
+          const body = await readBody(req);
+          if (!isObject(body)) return send(res, 400, { error: "Invalid request" }), true;
+          if (rateLimited(studentId)) return send(res, 429, { error: "Too many checks in a short time. Please wait a while." }), true;
+          try {
+            const shots = await peer.resolveScreenshots(
+              { screenshots: (Array.isArray(body.urls) ? body.urls : []).map(url => ({ source: "github", url })), screenshot_folder_url: body.folder_url },
+              { studentId, task, settings, required: true }
+            );
+            return send(res, 200, { screenshots: shots.map(x => ({ source: "github", url: x.url })) }), true;
+          } catch (error) {
+            if (error instanceof EvidenceError) return send(res, 400, { error: error.message }), true;
+            throw error;
+          }
+        }
 
         // POST /api/student/courses/:cid/tasks/:tid/start
         if (f === "start") {
@@ -286,15 +468,15 @@ export function createTasks(ctx) {
             { upsert: true }
           );
           const saved = await collections.task_submissions.findOne({ task_id: e, studentId });
-          return send(res, 200, { task: taskView(task, saved, startDate) }), true;
+          return send(res, 200, { task: taskView(task, saved, startDate, await viewExtra(saved)) }), true;
         }
 
-        // POST /api/student/courses/:cid/tasks/:tid/submission  { github_url, live_url, linkedin_url, notes }
+        // POST /api/student/courses/:cid/tasks/:tid/submission
+        //   { github_url, live_url, linkedin_url, notes, screenshots: [{ source, url | public_id | file_id }], screenshot_folder_url }
         const body = await readBody(req);
         if (!isObject(body)) return send(res, 400, { error: "Invalid submission" }), true;
-        const previous = await collections.task_submissions.findOne({ task_id: e, studentId });
-        if (previous?.status === "approved") return send(res, 409, { error: "This task is already approved." }), true;
-        if (previous?.status === "under_review") return send(res, 409, { error: "Your submission is being reviewed. You can resubmit if changes are requested." }), true;
+        const previous = current;
+        if (lockedReason) return send(res, 409, { error: lockedReason }), true;
 
         const requirements = task.requirements ?? {};
         const links = {};
@@ -311,27 +493,49 @@ export function createTasks(ctx) {
           return send(res, 400, { error: Object.values(fields)[0], fields }), true;
         }
 
+        // Screenshot evidence (verified with the provider / GitHub before anything is saved).
+        const shotLevel = task.requirements?.screenshots ?? (task.type === "daily" ? "required" : "optional");
+        let screenshots = [];
+        if (shotLevel !== "not_needed") {
+          try {
+            screenshots = await peer.resolveScreenshots(body, { studentId, task, settings, required: shotLevel === "required" });
+          } catch (error) {
+            if (error instanceof EvidenceError) return send(res, 400, { error: error.message, fields: { screenshots: error.message } }), true;
+            throw error;
+          }
+        }
+
         const attempt = (previous?.attempt ?? 0) + 1;
         const due = taskDueDate(task, startDate);
         const update = {
           ...links,
           notes: str(body.notes, 3000),
+          screenshots,
           status: "submitted",
           attempt,
           submitted_at: now,
           late: !!due && dateOnly(now) > due,
+          anon_no: previous?.anon_no ?? crypto.randomInt(1000, 10000),
+          peer_flag_suspicious: false,
+          peer_review_note: "",
         };
+        const push = { history: { status: "submitted", at: now, attempt } };
+        // A resubmission keeps the earlier attempt (links, screenshots, feedback) in the record.
+        if (previous?.submitted_at) {
+          push.attempts = {
+            attempt: previous.attempt, submitted_at: previous.submitted_at, status: previous.status, feedback: previous.feedback ?? "",
+            github_url: previous.github_url ?? "", live_url: previous.live_url ?? "", linkedin_url: previous.linkedin_url ?? "",
+            notes: previous.notes ?? "", screenshots: previous.screenshots ?? [],
+          };
+        }
         await collections.task_submissions.updateOne(
           { task_id: e, studentId },
-          {
-            $set: update,
-            $push: { history: { status: "submitted", at: now, attempt } },
-            $setOnInsert: { id: newId(), course_id: c, started_at: now, created_at: now }
-          },
+          { $set: update, $push: push, $setOnInsert: { id: newId(), course_id: c, started_at: now, created_at: now } },
           { upsert: true }
         );
-        const saved = await collections.task_submissions.findOne({ task_id: e, studentId });
-        return send(res, 200, { task: taskView(task, saved, startDate) }), true;
+        let saved = await collections.task_submissions.findOne({ task_id: e, studentId });
+        if (peerTask) saved = await peer.onSubmitted(saved, task);
+        return send(res, 200, { task: taskView(task, saved, startDate, await viewExtra(saved)) }), true;
       }
     }
 
@@ -345,6 +549,7 @@ export function createTasks(ctx) {
     // GET /api/admin/task-submissions?course_id=&status=&studentId=
     if (a === "admin" && b === "task-submissions" && parts.length === 4 && method === "GET") {
       if (!adminOnly()) return true;
+      await peer.sweep();
       const url = new URL(req.url, "http://localhost");
       const filter = {};
       for (const key of ["course_id", "studentId", "task_id"]) {
@@ -377,32 +582,80 @@ export function createTasks(ctx) {
       })), true;
     }
 
-    // POST /api/admin/task-submissions/:id/review  { action: "start_review" | "approve" | "request_changes", feedback }
+    /**
+     * The trainer's decision on one submission. Peer reviews never approve a task; only this does.
+     * Returns { status, body } so single and bulk decisions share the same rules.
+     */
+    async function decide(sub, action, feedback, judgements, settings) {
+      const next = { start_review: "under_review", approve: "approved", request_changes: "changes_requested", reject: "rejected" }[action];
+      if (!next) return { status: 400, body: { error: "Unknown review action" } };
+      const allowedFrom = action === "start_review"
+        ? ["submitted", "peer_review", "admin_review"]
+        : ["submitted", "peer_review", "admin_review", "under_review"];
+      if (!allowedFrom.includes(sub.status)) {
+        return { status: 409, body: { error: `A submission that is "${sub.status.replace(/_/g, " ")}" cannot be changed this way.` } };
+      }
+      if ((next === "changes_requested" || next === "rejected") && !feedback) {
+        return { status: 400, body: { error: "Write feedback so the student knows what to change." } };
+      }
+      if (next === "approved" && sub.status === "peer_review" && settings.weekly.require_peer_reviews) {
+        return { status: 409, body: { error: "Peer reviews for this submission are still in progress." } };
+      }
+      const now = new Date().toISOString();
+      const set = { status: next, reviewed_at: now };
+      if (next !== "under_review") set.feedback = feedback;
+      if (next === "rejected") set.suspicious = true;
+      const claimed = await collections.task_submissions.updateOne(
+        { id: sub.id, status: sub.status },
+        { $set: set, $push: { history: { status: next, at: now, feedback, by: "admin" } } }
+      );
+      if (!claimed.modifiedCount) return { status: 409, body: { error: "This submission was just changed. Refresh and try again." } };
+      if (next !== "under_review") {
+        const task = await collections.course_tasks.findOne({ id: sub.task_id });
+        const { points } = await peer.finalize(sub, task ?? { id: sub.task_id, type: "daily", title: "" }, action, { feedback, judgements });
+        if (next === "approved") {
+          await collections.task_submissions.updateOne({ id: sub.id }, { $set: { verified_at: now }, $inc: { points_awarded: points } });
+        }
+      }
+      const { _id, ...saved } = await collections.task_submissions.findOne({ id: sub.id });
+      return { status: 200, body: saved };
+    }
+
+    // POST /api/admin/task-submissions/bulk-approve  { ids: [...], feedback }
+    if (a === "admin" && b === "task-submissions" && c === "bulk-approve" && parts.length === 5 && method === "POST") {
+      if (!adminOnly()) return true;
+      const settings = await peer.getSettings();
+      if (!settings.weekly.allow_bulk_approval) return send(res, 403, { error: "Bulk approval is turned off in LMS Settings." }), true;
+      const body = await readBody(req);
+      const ids = isObject(body) && Array.isArray(body.ids) ? body.ids.filter(isId).slice(0, 200) : [];
+      if (!ids.length) return send(res, 400, { error: "Select at least one submission." }), true;
+      const feedback = str(body.feedback, 5000);
+      const approved = [], skipped = [];
+      for (const id of ids) {
+        const sub = await collections.task_submissions.findOne({ id });
+        // Anything a peer marked suspicious must be looked at individually.
+        if (!sub || sub.peer_flag_suspicious) { skipped.push({ id, reason: sub ? "Marked suspicious by a peer — review it individually." : "Not found" }); continue; }
+        const r = await decide(sub, "approve", feedback, {}, settings);
+        if (r.status === 200) approved.push(id); else skipped.push({ id, reason: r.body.error });
+      }
+      return send(res, 200, { approved, skipped }), true;
+    }
+
+    // POST /api/admin/task-submissions/:id/review
+    //   { action: "start_review" | "approve" | "request_changes" | "reject", feedback, judgements: { [reviewId]: "correct"|"incorrect"|"neutral" } }
     if (a === "admin" && b === "task-submissions" && c && d === "review" && parts.length === 6 && method === "POST") {
       if (!adminOnly()) return true;
       const sub = await collections.task_submissions.findOne({ id: c });
       if (!sub) return send(res, 404, { error: "Submission not found" }), true;
       const body = await readBody(req);
-      const action = isObject(body) ? body.action : "";
-      const feedback = str(isObject(body) ? body.feedback : "", 5000);
-      const next = { start_review: "under_review", approve: "approved", request_changes: "changes_requested" }[action];
-      if (!next) return send(res, 400, { error: "Unknown review action" }), true;
-      const allowedFrom = action === "start_review" ? ["submitted"] : ["submitted", "under_review"];
-      if (!allowedFrom.includes(sub.status)) {
-        return send(res, 409, { error: `A submission that is "${sub.status.replace(/_/g, " ")}" cannot be changed this way.` }), true;
-      }
-      if (next === "changes_requested" && !feedback) {
-        return send(res, 400, { error: "Write feedback so the student knows what to change." }), true;
-      }
-      const now = new Date().toISOString();
-      const set = { status: next, reviewed_at: now };
-      if (next !== "under_review") set.feedback = feedback;
-      await collections.task_submissions.updateOne(
-        { id: c },
-        { $set: set, $push: { history: { status: next, at: now, feedback, by: "admin" } } }
+      const r = await decide(
+        sub,
+        isObject(body) ? body.action : "",
+        str(isObject(body) ? body.feedback : "", 5000),
+        isObject(body) && isObject(body.judgements) ? body.judgements : {},
+        await peer.getSettings()
       );
-      const { _id, ...saved } = await collections.task_submissions.findOne({ id: c });
-      return send(res, 200, saved), true;
+      return send(res, r.status, r.body), true;
     }
 
     // GET /api/admin/task-progress?course_id=  — approved-only progress for every student assigned to the course
@@ -425,7 +678,7 @@ export function createTasks(ctx) {
       return send(res, 200, { total_tasks: tasks.length, students: rows }), true;
     }
 
-    return false;
+    return peer.handle(req, res, parts);
   }
 
   return { setup, migrate, handle };

@@ -3,17 +3,23 @@ import { useEffect, useMemo, useState, FormEvent } from "react";
 import { listRows, listTaskSubmissions, reviewTaskSubmission, getTaskProgress, Row, TaskReviewAction } from "./store";
 
 const STATUS_LABEL: Record<string, string> = {
-  not_started: "Not started", in_progress: "In progress", submitted: "Submitted", under_review: "Under review",
-  changes_requested: "Changes requested", approved: "Approved",
+  not_started: "Not started", in_progress: "In progress", submitted: "Submitted", peer_review: "In peer review",
+  admin_review: "Peer reviews done", under_review: "Under review", changes_requested: "Changes requested", approved: "Approved",
+  rejected: "Rejected",
 };
 const TYPE_LABEL: Record<string, string> = { daily: "Daily task", weekly: "Weekly assignment", project: "Major project", final: "Final project" };
 const FILTERS = [
   { key: "review", label: "Needs review" },
+  { key: "peer_review", label: "In peer review" },
   { key: "changes_requested", label: "Changes requested" },
   { key: "approved", label: "Approved" },
+  { key: "rejected", label: "Rejected" },
   { key: "in_progress", label: "In progress" },
   { key: "", label: "All" },
 ];
+// Peer review (if any) runs first; the trainer can still decide on work that is in peer review.
+const REVIEW = ["submitted", "admin_review", "under_review"];
+const DECIDABLE = [...REVIEW, "peer_review"];
 const when = (v?: string) => (v ? new Date(v).toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }) : "—");
 const taskWhere = (s: Row) => s.task_type === "daily" ? `Week ${s.task_week} · Day ${s.task_day}` : `Week ${s.task_week}`;
 
@@ -52,14 +58,14 @@ export default function TaskReviews() {
   const shown = useMemo(() => {
     const n = q.trim().toLowerCase();
     return (subs ?? [])
-      .filter((s) => (filter === "review" ? ["submitted", "under_review"].includes(s.status) : !filter || s.status === filter))
+      .filter((s) => (filter === "review" ? REVIEW.includes(s.status) : !filter || s.status === filter))
       .filter((s) => !n || [s.student_name, s.student_email, s.studentId, s.task_title].join(" ").toLowerCase().includes(n))
       // Oldest submissions first in the review queue, newest first elsewhere.
       .sort((a, b) => filter === "review"
         ? String(a.submitted_at ?? "").localeCompare(String(b.submitted_at ?? ""))
         : String(b.submitted_at ?? b.started_at ?? "").localeCompare(String(a.submitted_at ?? a.started_at ?? "")));
   }, [subs, filter, q]);
-  const reviewCount = (subs ?? []).filter((s) => ["submitted", "under_review"].includes(s.status)).length;
+  const reviewCount = (subs ?? []).filter((s) => REVIEW.includes(s.status)).length;
 
   return (
     <>
@@ -113,7 +119,7 @@ export default function TaskReviews() {
                       <span className="crm-none">{s.percent}%</span>
                     </td>
                     {["daily", "weekly", "project", "final"].map((t) => <td key={t}>{s.byType?.[t]?.approved ?? 0}/{s.byType?.[t]?.total ?? 0}</td>)}
-                    <td>{(s.byStatus?.submitted ?? 0) + (s.byStatus?.under_review ?? 0) || "—"}</td>
+                    <td>{REVIEW.reduce((n, k) => n + (s.byStatus?.[k] ?? 0), 0) || "—"}</td>
                     <td>{s.byStatus?.changes_requested || "—"}</td>
                     <td>{when(s.last_activity)}</td>
                   </tr>
@@ -133,15 +139,15 @@ export default function TaskReviews() {
 function Review({ sub, onDone, onError }: { sub: Row; onDone: (m: string) => void; onError: (m: string) => void }) {
   const [feedback, setFeedback] = useState("");
   const [busy, setBusy] = useState(false);
-  const reviewable = ["submitted", "under_review"].includes(sub.status);
+  const reviewable = DECIDABLE.includes(sub.status);
   const who = sub.student_name || sub.student_email || "student";
 
   const act = async (action: TaskReviewAction) => {
-    if (action === "request_changes" && !feedback.trim()) return onError("Write feedback so the student knows what to change.");
+    if ((action === "request_changes" || action === "reject") && !feedback.trim()) return onError("Write feedback so the student knows what to change.");
     setBusy(true);
     try {
       await reviewTaskSubmission(sub.id, { action, feedback: feedback.trim() });
-      onDone(action === "approve" ? `Approved for ${who}` : action === "request_changes" ? `Changes requested from ${who}` : "Marked as under review");
+      onDone(action === "approve" ? `Approved for ${who}` : action === "request_changes" ? `Changes requested from ${who}` : action === "reject" ? `Rejected ${who}'s submission` : "Marked as under review");
     } catch (e) { onError(e instanceof Error ? e.message : "Could not save"); }
     setBusy(false);
   };
@@ -169,7 +175,14 @@ function Review({ sub, onDone, onError }: { sub: Row; onDone: (m: string) => voi
             : <span key={l.label} className="crm-none">{l.label}: missing</span>)}
         </div>
       )}
+      {!!sub.screenshots?.length && (
+        <div className="shots">
+          {sub.screenshots.map((x: Row) => <a key={x.url} href={x.url} target="_blank" rel="noreferrer"><img src={x.url} alt="Screenshot" loading="lazy" /></a>)}
+        </div>
+      )}
       {sub.notes && <pre>{sub.notes}</pre>}
+      {sub.peer_review_note && <p className="crm-none">{sub.peer_review_note}</p>}
+      {sub.status === "peer_review" && <p className="crm-none">Peer reviews are still open — see Weekly Verification for the reviews and reviewer accuracy.</p>}
       {sub.feedback && !reviewable && <p className="crm-none">Last feedback: {sub.feedback}</p>}
       {(sub.history ?? []).length > 1 && (
         <details>
@@ -183,9 +196,10 @@ function Review({ sub, onDone, onError }: { sub: Row; onDone: (m: string) => voi
       )}
       {reviewable && (
         <>
-          <textarea rows={2} placeholder="Feedback for the student (required when requesting changes)" value={feedback} onChange={(e) => setFeedback(e.target.value)} aria-label="Feedback" />
+          <textarea rows={2} placeholder="Feedback for the student (required to request changes or reject)" value={feedback} onChange={(e) => setFeedback(e.target.value)} aria-label="Feedback" />
           <div className="lms-row">
-            {sub.status === "submitted" && <button type="button" onClick={() => act("start_review")} disabled={busy}>Start review</button>}
+            {sub.status !== "under_review" && <button type="button" onClick={() => act("start_review")} disabled={busy}>Start review</button>}
+            <button type="button" className="danger" onClick={() => act("reject")} disabled={busy} title="Not genuine / suspicious">Reject</button>
             <button type="button" className="danger" onClick={() => act("request_changes")} disabled={busy}>Request changes</button>
             <button className="primary" disabled={busy}>Approve</button>
           </div>

@@ -109,8 +109,10 @@ const TABLES = [
 ];
 
 // LMS records that only change through their dedicated, validated endpoints.
-const NO_GENERIC_WRITE = new Set(["assignment_submissions", "lesson_progress", "certificates", "files", "task_submissions", "lms_migrations"]);
-const NO_GENERIC_DELETE = new Set(["lesson_progress", "files", "task_submissions", "lms_migrations"]);
+// Peer review, points, trust, settings and audit records also only change through their own validated routes.
+const PEER_ONLY = ["peer_review_assignments", "peer_reviews", "student_points_transactions", "reviewer_reputation", "lms_settings", "task_audit_logs"];
+const NO_GENERIC_WRITE = new Set(["assignment_submissions", "lesson_progress", "certificates", "files", "task_submissions", "lms_migrations", ...PEER_ONLY]);
+const NO_GENERIC_DELETE = new Set(["lesson_progress", "files", "task_submissions", "lms_migrations", ...PEER_ONLY]);
 
 const PUBLIC_WRITE = new Set([
   "enrollments", "enquiries", "corp_enquiries",

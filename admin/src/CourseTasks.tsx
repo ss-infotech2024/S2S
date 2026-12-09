@@ -20,6 +20,28 @@ const LINKS = [
   { key: "live_url", label: "Live project URL" },
   { key: "linkedin", label: "LinkedIn post" },
 ];
+// Detailed explanation shown to students (English extras + the "Explain in Hinglish" version).
+// [key, label, list] — list fields are edited one item per line.
+const GUIDE_EN: [string, string, boolean][] = [
+  ["why", "Why this task matters", false], ["concepts", "Key concepts", true],
+  ["screenshots", "Screenshots to take", true], ["github", "What to push to GitHub", false], ["mistakes", "Common mistakes", true],
+];
+const GUIDE_HI: [string, string, boolean][] = [
+  ["what", "Task kya hai", false], ["why", "Ye kyun zaroori hai", false], ["concepts", "Concepts", true],
+  ["steps", "Step-by-step karna kya hai", true], ["output", "Expected output", false], ["screenshots", "Kaunse screenshots lene hai", true],
+  ["github", "GitHub pe kya push karna hai", false], ["mistakes", "Common mistakes", true],
+];
+const guideIn = (g: Row = {}) => {
+  const side = (src: Row = {}, fields: [string, string, boolean][]) =>
+    Object.fromEntries(fields.map(([k, , list]) => [k, list ? (src[k] ?? []).join("\n") : src[k] ?? ""]));
+  return { en: side(g.en, GUIDE_EN), hi: side(g.hi, GUIDE_HI) };
+};
+const guideOut = (g: Row) => {
+  const side = (src: Row, fields: [string, string, boolean][]) =>
+    Object.fromEntries(fields.map(([k, , list]) => [k, list ? String(src[k] ?? "").split("\n").map((x) => x.trim()).filter(Boolean) : String(src[k] ?? "").trim()]));
+  return { en: side(g.en, GUIDE_EN), hi: side(g.hi, GUIDE_HI) };
+};
+
 const reqShort = (r: Row = {}) =>
   LINKS.map((l) => (r[l.key] === "required" ? l.key === "live_url" ? "Live" : l.key === "github" ? "GitHub" : "LinkedIn" : ""))
     .filter(Boolean).join(" · ") || "—";
@@ -29,8 +51,8 @@ const blank = (course_id: string, type = "daily", week = 1): Row => ({
   instructions: [], expected_output: "", difficulty: "Beginner", due_day: type === "daily" ? (week - 1) * 7 + 1 : week * 7,
   due_date: "", order: 0, published: true,
   requirements: type === "daily" || type === "weekly"
-    ? { github: "required", live_url: "optional", linkedin: "optional" }
-    : { github: "required", live_url: "required", linkedin: "required" },
+    ? { github: "required", live_url: "optional", linkedin: "optional", screenshots: type === "daily" ? "required" : "optional" }
+    : { github: "required", live_url: "required", linkedin: "required", screenshots: "optional" },
 });
 
 export default function CourseTasks() {
@@ -174,7 +196,9 @@ export default function CourseTasks() {
 }
 
 function TaskForm({ row, weekTitle, onSave, onClose }: { row: Row; weekTitle: (n: number) => string; onSave: (v: Row) => void; onClose: () => void }) {
-  const [v, setV] = useState<Row>({ ...row, instructionsText: (row.instructions ?? []).join("\n") });
+  const [v, setV] = useState<Row>({ ...row, instructionsText: (row.instructions ?? []).join("\n"), guideText: guideIn(row.guide) });
+  const [lang, setLang] = useState<"en" | "hi">("en");
+  const setGuide = (side: "en" | "hi", k: string, val: string) => setV((p) => ({ ...p, guideText: { ...p.guideText, [side]: { ...p.guideText[side], [k]: val } } }));
   const [err, setErr] = useState("");
   const set = (k: string, val: unknown) => setV((p) => ({ ...p, [k]: val }));
   const setReq = (k: string, val: string) => setV((p) => ({ ...p, requirements: { ...(p.requirements ?? {}), [k]: val } }));
@@ -184,7 +208,7 @@ function TaskForm({ row, weekTitle, onSave, onClose }: { row: Row; weekTitle: (n
     const weekN = Number(v.week);
     if (!Number.isInteger(weekN) || weekN < 1) return setErr("Week must be 1 or more.");
     if (v.type === "daily" && !(Number(v.day) >= 1)) return setErr("Day must be 1 or more.");
-    const { instructionsText, ...rest } = v;
+    const { instructionsText, guideText, ...rest } = v;
     onSave({
       ...rest,
       week: weekN,
@@ -192,6 +216,7 @@ function TaskForm({ row, weekTitle, onSave, onClose }: { row: Row; weekTitle: (n
       due_day: Number(v.due_day) || (v.type === "daily" ? Number(v.day) : weekN * 7),
       order: Number(v.order) || 0,
       instructions: String(instructionsText ?? "").split("\n").map((x) => x.trim()).filter(Boolean),
+      guide: guideOut(guideText),
     });
   };
   return (
@@ -239,6 +264,28 @@ function TaskForm({ row, weekTitle, onSave, onClose }: { row: Row; weekTitle: (n
               <select value={v.requirements?.[l.key] ?? "optional"} onChange={(e) => setReq(l.key, e.target.value)}>
                 {LEVELS.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
               </select>
+            </label>
+          ))}
+          <label>Screenshots
+            <select value={v.requirements?.screenshots ?? (v.type === "daily" ? "required" : "optional")} onChange={(e) => setReq("screenshots", e.target.value)}>
+              {LEVELS.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
+            </select>
+          </label>
+        </fieldset>
+        <fieldset className="reqs guide-edit">
+          <legend>Detailed explanation</legend>
+          <div className="cm-tabs" role="tablist">
+            <button type="button" role="tab" aria-selected={lang === "en"} className={lang === "en" ? "on" : ""} onClick={() => setLang("en")}>English</button>
+            <button type="button" role="tab" aria-selected={lang === "hi"} className={lang === "hi" ? "on" : ""} onClick={() => setLang("hi")}>Hinglish</button>
+          </div>
+          <p className="crm-none">
+            {lang === "en"
+              ? "Shown with the description, instructions and expected output above."
+              : "Shown when the student selects “Explain in Hinglish”. If left empty, students see the English version with a note."}
+          </p>
+          {(lang === "en" ? GUIDE_EN : GUIDE_HI).map(([k, label, list]) => (
+            <label key={`${lang}-${k}`}>{label}{list ? " (one per line)" : ""}
+              <textarea rows={list || k === "what" ? 4 : 2} value={v.guideText[lang][k]} onChange={(e) => setGuide(lang, k, e.target.value)} />
             </label>
           ))}
         </fieldset>

@@ -2,8 +2,8 @@
 // major projects and the final project, with a side panel to read, start and submit a task.
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
-  AlertTriangle, CalendarDays, CheckCircle2, Circle, CircleDot, Clock, ExternalLink, Flag, FolderGit2,
-  Github, Linkedin, Loader2, MessageSquareWarning, Play, Send, Target, Trophy,
+  AlertTriangle, Ban, CalendarDays, CheckCircle2, Circle, CircleDot, Clock, ExternalLink, Flag, FolderGit2,
+  Github, Linkedin, Loader2, MessageSquareWarning, Play, Send, Star, Target, Trophy, Users,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -11,19 +11,27 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/
 import { cn } from "@/lib/utils";
 import {
   ApiError, studentFetch,
-  type CourseTask, type CourseTasksResponse, type LinkRequirement, type TaskProgress, type TaskStatus, type TaskType,
+  type CourseTask, type CourseTasksResponse, type LinkRequirement, type LmsConfig, type Screenshot, type TaskProgress, type TaskStatus, type TaskType,
 } from "@/lib/studentApi";
+import TaskGuide from "./TaskGuide";
+import ScreenshotEvidence from "./ScreenshotEvidence";
+import PeerReviewsPanel, { CRITERIA, VERDICTS } from "./PeerReviewsPanel";
+import PointsPanel from "./PointsPanel";
 
-export type TaskTab = "overview" | "daily" | "weekly" | "projects" | "final";
+export type TaskTab = "overview" | "daily" | "weekly" | "projects" | "final" | "reviews" | "points";
 
 const STATUS: Record<TaskStatus, { label: string; cls: string; icon: typeof Circle }> = {
   not_started: { label: "Not Started", cls: "bg-slate-100 text-slate-600", icon: Circle },
   in_progress: { label: "In Progress", cls: "bg-sky-100 text-sky-700", icon: CircleDot },
   submitted: { label: "Submitted", cls: "bg-violet-100 text-violet-700", icon: Send },
+  peer_review: { label: "In Peer Review", cls: "bg-indigo-100 text-indigo-700", icon: Users },
+  admin_review: { label: "Awaiting Trainer", cls: "bg-amber-100 text-amber-800", icon: Clock },
   under_review: { label: "Under Review", cls: "bg-amber-100 text-amber-800", icon: Clock },
   changes_requested: { label: "Changes Requested", cls: "bg-rose-100 text-rose-700", icon: MessageSquareWarning },
   approved: { label: "Approved", cls: "bg-emerald-100 text-emerald-700", icon: CheckCircle2 },
+  rejected: { label: "Rejected", cls: "bg-rose-100 text-rose-800", icon: Ban },
 };
+const STATUS_KEYS = Object.keys(STATUS) as TaskStatus[];
 
 const TYPE_LABEL: Record<TaskType, string> = {
   daily: "Daily Task", weekly: "Weekly Assignment", project: "Major Project", final: "Final Project",
@@ -48,7 +56,9 @@ const dateText = (v: string) =>
 const dateTimeText = (v: string) =>
   new Date(v).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
-const editable = (s: TaskStatus) => s === "not_started" || s === "in_progress" || s === "submitted" || s === "changes_requested";
+// Peer-reviewed work is locked from the moment it is submitted until changes are requested.
+const editable = (t: CourseTask) =>
+  ["in_progress", "changes_requested", "rejected"].includes(t.status) || (t.status === "submitted" && !t.peer_review);
 const pending = (t: CourseTask) => t.status !== "approved";
 
 export function StatusBadge({ status }: { status: TaskStatus }) {
@@ -75,6 +85,10 @@ export default function TaskWorkspace({ courseId, tab, onTab, onAuthError }: {
   const [error, setError] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
   const [week, setWeek] = useState<number | null>(null);
+  const [config, setConfig] = useState<LmsConfig | null>(null);
+  useEffect(() => {
+    studentFetch<LmsConfig>("/api/student/lms-config").then(setConfig).catch(() => setConfig(null));
+  }, []);
 
   const load = useCallback(() => {
     studentFetch<CourseTasksResponse>(`/api/student/courses/${encodeURIComponent(courseId)}/tasks`)
@@ -93,7 +107,7 @@ export default function TaskWorkspace({ courseId, tab, onTab, onAuthError }: {
   const weekTitle = (n: number) => data?.course.task_weeks.find((w) => w.number === n)?.title ?? "";
   // The next thing to work on: earliest-due task that isn't approved and isn't waiting on a review.
   const next = useMemo(
-    () => tasks.filter((t) => ["not_started", "in_progress", "changes_requested"].includes(t.status))
+    () => tasks.filter((t) => ["not_started", "in_progress", "changes_requested", "rejected"].includes(t.status))
       .sort((a, b) => (a.due_date || "9").localeCompare(b.due_date || "9") || a.order - b.order)[0],
     [tasks],
   );
@@ -101,7 +115,7 @@ export default function TaskWorkspace({ courseId, tab, onTab, onAuthError }: {
   // Recomputed from the task list so it updates as soon as the student starts or submits a task.
   const progress = useMemo<TaskProgress>(() => {
     const byType = { daily: { total: 0, approved: 0 }, weekly: { total: 0, approved: 0 }, project: { total: 0, approved: 0 }, final: { total: 0, approved: 0 } };
-    const byStatus: Record<TaskStatus, number> = { not_started: 0, in_progress: 0, submitted: 0, under_review: 0, changes_requested: 0, approved: 0 };
+    const byStatus = Object.fromEntries(STATUS_KEYS.map((k) => [k, 0])) as Record<TaskStatus, number>;
     tasks.forEach((t) => {
       byType[t.type].total += 1;
       if (t.status === "approved") byType[t.type].approved += 1;
@@ -114,6 +128,9 @@ export default function TaskWorkspace({ courseId, tab, onTab, onAuthError }: {
 
   const replaceTask = (t: CourseTask) =>
     setData((d) => (d ? { ...d, tasks: d.tasks.map((x) => (x.id === t.id ? t : x)) } : d));
+
+  if (tab === "reviews") return <PeerReviewsPanel courseId={courseId} onAuthError={onAuthError} />;
+  if (tab === "points") return <PointsPanel courseId={courseId} onAuthError={onAuthError} />;
 
   if (error) {
     return <div className="rounded-xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-600">{error}</div>;
@@ -132,7 +149,7 @@ export default function TaskWorkspace({ courseId, tab, onTab, onAuthError }: {
   }
 
   const p = progress;
-  const waiting = p.byStatus.submitted + p.byStatus.under_review;
+  const waiting = p.byStatus.submitted + p.byStatus.peer_review + p.byStatus.admin_review + p.byStatus.under_review;
 
   return (
     <>
@@ -142,7 +159,7 @@ export default function TaskWorkspace({ courseId, tab, onTab, onAuthError }: {
             {[
               { label: "Approved", value: p.byStatus.approved, cls: "text-emerald-700" },
               { label: "Awaiting review", value: waiting, cls: "text-amber-700" },
-              { label: "Changes requested", value: p.byStatus.changes_requested, cls: "text-rose-700" },
+              { label: "Changes requested", value: p.byStatus.changes_requested + p.byStatus.rejected, cls: "text-rose-700" },
               { label: "Not started", value: p.byStatus.not_started, cls: "text-slate-700" },
             ].map((s) => (
               <div key={s.label} className="rounded-xl border border-slate-200 bg-white p-4">
@@ -188,11 +205,11 @@ export default function TaskWorkspace({ courseId, tab, onTab, onAuthError }: {
                   <Button className="mt-3" onClick={() => setOpenId(next.id)}>Open task</Button>
                 </div>
               )}
-              {tasks.some((t) => t.status === "changes_requested") && (
+              {tasks.some((t) => t.status === "changes_requested" || t.status === "rejected") && (
                 <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-5">
                   <p className="flex items-center gap-1.5 text-sm font-semibold text-rose-800"><MessageSquareWarning className="h-4 w-4" /> Changes requested</p>
                   <ul className="mt-2 space-y-1.5">
-                    {tasks.filter((t) => t.status === "changes_requested").map((t) => (
+                    {tasks.filter((t) => t.status === "changes_requested" || t.status === "rejected").map((t) => (
                       <li key={t.id}><button className="text-left text-sm font-medium text-rose-900 underline-offset-2 hover:underline" onClick={() => setOpenId(t.id)}>{t.title}</button></li>
                     ))}
                   </ul>
@@ -288,6 +305,7 @@ export default function TaskWorkspace({ courseId, tab, onTab, onAuthError }: {
             <TaskDetail
               key={openTask.id}
               courseId={courseId}
+              config={config}
               task={openTask}
               weekTitle={weekTitle(openTask.week)}
               onChange={replaceTask}
@@ -355,13 +373,15 @@ function ProjectCard({ task: t, index, onOpen }: { task: CourseTask; index: numb
   );
 }
 
-function TaskDetail({ courseId, task: t, weekTitle, onChange, onAuthError }: {
-  courseId: string; task: CourseTask; weekTitle: string; onChange: (t: CourseTask) => void; onAuthError: (e: unknown) => void;
+function TaskDetail({ courseId, config, task: t, weekTitle, onChange, onAuthError }: {
+  courseId: string; config: LmsConfig | null; task: CourseTask; weekTitle: string; onChange: (t: CourseTask) => void; onAuthError: (e: unknown) => void;
 }) {
   const sub = t.submission;
   const [values, setValues] = useState({
     github_url: sub?.github_url ?? "", live_url: sub?.live_url ?? "", linkedin_url: sub?.linkedin_url ?? "", notes: sub?.notes ?? "",
   });
+  const [shots, setShots] = useState<Screenshot[]>(sub?.screenshots ?? []);
+  const shotLevel = t.requirements.screenshots ?? (t.type === "daily" ? "required" : "optional");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<"" | "start" | "submit">("");
   const base = `/api/student/courses/${encodeURIComponent(courseId)}/tasks/${encodeURIComponent(t.id)}`;
@@ -395,6 +415,7 @@ function TaskDetail({ courseId, task: t, weekTitle, onChange, onAuthError }: {
       else if (l.key === "github" && !/(^|\.)github\.com$/i.test(url.hostname)) next[l.field] = "Use a github.com link.";
       else if (l.key === "linkedin" && !/(^|\.)linkedin\.com$|^lnkd\.in$/i.test(url.hostname)) next[l.field] = "Use a linkedin.com link.";
     }
+    if (shotLevel === "required" && !shots.length) next.screenshots = "Add at least one screenshot of your completed work.";
     setErrors(next);
     return !Object.keys(next).length;
   };
@@ -407,16 +428,22 @@ function TaskDetail({ courseId, task: t, weekTitle, onChange, onAuthError }: {
       const r = await studentFetch<{ task: CourseTask }>(`${base}/submission`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(values),
+        body: JSON.stringify({
+          ...values,
+          screenshots: shotLevel === "not_needed" ? [] : shots.map((x) => ({ source: x.source, provider: x.provider, url: x.url, public_id: x.public_id, file_id: x.file_id })),
+        }),
       });
       onChange(r.task);
-      toast.success(t.status === "changes_requested" ? "Resubmitted for review" : "Submitted for review");
+      toast.success(
+        r.task.status === "peer_review" ? "Submitted! Two classmates will review it anonymously."
+          : ["changes_requested", "rejected"].includes(t.status) ? "Resubmitted for review" : "Submitted for review",
+      );
     } catch (err) { fail(err); }
     setBusy("");
   };
 
-  const canEdit = editable(t.status);
-  const submitLabel = t.status === "changes_requested" ? "Resubmit" : t.status === "submitted" ? "Update submission" : "Submit task";
+  const canEdit = editable(t);
+  const submitLabel = ["changes_requested", "rejected"].includes(t.status) ? "Resubmit" : t.status === "submitted" ? "Update submission" : "Submit task";
 
   return (
     <div className="space-y-6 pb-6">
@@ -437,28 +464,37 @@ function TaskDetail({ courseId, task: t, weekTitle, onChange, onAuthError }: {
         </div>
       </div>
 
-      {sub?.feedback && (t.status === "changes_requested" || t.status === "approved") && (
+      {sub?.feedback && ["changes_requested", "approved", "rejected"].includes(t.status) && (
         <div className={cn("rounded-xl border p-4 text-sm", t.status === "approved" ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-rose-200 bg-rose-50 text-rose-900")}>
-          <p className="font-semibold">{t.status === "approved" ? "Trainer feedback" : "Changes requested by your trainer"}</p>
+          <p className="font-semibold">
+            {t.status === "approved" ? "Trainer feedback" : t.status === "rejected" ? "Rejected by your trainer — please redo and resubmit" : "Changes requested by your trainer"}
+          </p>
           <p className="mt-1 whitespace-pre-line">{sub.feedback}</p>
+          {t.status === "approved" && sub.points_awarded > 0 && <p className="mt-2 font-semibold">+{sub.points_awarded} points</p>}
         </div>
       )}
 
-      <section>
-        <h3 className="text-sm font-bold uppercase tracking-wide text-slate-500">Description</h3>
-        <p className="mt-2 text-sm leading-relaxed text-slate-700">{t.description}</p>
-      </section>
-      {t.instructions.length > 0 && (
-        <section>
-          <h3 className="text-sm font-bold uppercase tracking-wide text-slate-500">Instructions</h3>
-          <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-sm text-slate-700">{t.instructions.map((x, i) => <li key={i}>{x}</li>)}</ol>
-        </section>
-      )}
-      {t.expected_output && (
-        <section className="rounded-xl bg-violet-50/70 p-4">
-          <h3 className="flex items-center gap-1.5 text-sm font-bold text-violet-900"><Target className="h-4 w-4" /> Expected output</h3>
-          <p className="mt-1 text-sm text-violet-950/80">{t.expected_output}</p>
-        </section>
+      {t.peer_review && sub && <PeerStatus task={t} />}
+
+      {t.guide ? <TaskGuide task={t} /> : (
+        <>
+          <section>
+            <h3 className="text-sm font-bold uppercase tracking-wide text-slate-500">Description</h3>
+            <p className="mt-2 text-sm leading-relaxed text-slate-700">{t.description}</p>
+          </section>
+          {t.instructions.length > 0 && (
+            <section>
+              <h3 className="text-sm font-bold uppercase tracking-wide text-slate-500">Instructions</h3>
+              <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-sm text-slate-700">{t.instructions.map((x, i) => <li key={i}>{x}</li>)}</ol>
+            </section>
+          )}
+          {t.expected_output && (
+            <section className="rounded-xl bg-violet-50/70 p-4">
+              <h3 className="flex items-center gap-1.5 text-sm font-bold text-violet-900"><Target className="h-4 w-4" /> Expected output</h3>
+              <p className="mt-1 text-sm text-violet-950/80">{t.expected_output}</p>
+            </section>
+          )}
+        </>
       )}
       <section>
         <h3 className="text-sm font-bold uppercase tracking-wide text-slate-500">Submission requirements</h3>
@@ -494,6 +530,12 @@ function TaskDetail({ courseId, task: t, weekTitle, onChange, onAuthError }: {
               </label>
             );
           })}
+          {shotLevel !== "not_needed" && (
+            <ScreenshotEvidence
+              base={base} config={config} value={shots} onChange={setShots}
+              required={shotLevel === "required"} error={errors.screenshots}
+            />
+          )}
           <label className="block text-sm">
             <span className="mb-1 block font-medium text-slate-700">Notes for your trainer <span className="text-xs font-normal text-slate-400">(optional)</span></span>
             <textarea
@@ -507,17 +549,29 @@ function TaskDetail({ courseId, task: t, weekTitle, onChange, onAuthError }: {
             {busy === "submit" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />} {submitLabel}
           </Button>
           {t.status === "submitted" && <p className="text-xs text-slate-500">You can update your links until your trainer starts the review.</p>}
+          {t.peer_review && t.status !== "submitted" && (
+            <p className="text-xs text-slate-500">After you submit, two classmates review your work anonymously, then your trainer makes the final decision. You can't change it while it is being reviewed.</p>
+          )}
         </form>
       ) : (
         <section className="space-y-2 rounded-xl border border-slate-200 p-4 text-sm">
           <h3 className="font-bold text-slate-900">Your submission</h3>
           {t.status === "under_review" && <p className="text-slate-600">Your trainer is reviewing this submission.</p>}
+          {t.status === "peer_review" && <p className="text-slate-600">Two classmates are reviewing your work anonymously.</p>}
+          {t.status === "admin_review" && <p className="text-slate-600">Waiting for your trainer's final review.</p>}
           {LINKS.map((l) => sub?.[l.field] ? (
             <a key={l.key} href={sub[l.field]} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 break-all font-medium text-primary hover:underline">
               <l.icon className="h-4 w-4 shrink-0" /> {sub[l.field]}
             </a>
           ) : null)}
           {sub?.notes && <p className="whitespace-pre-line text-slate-600">{sub.notes}</p>}
+          {!!sub?.screenshots.length && (
+            <ul className="grid grid-cols-2 gap-2 pt-1 sm:grid-cols-3">
+              {sub.screenshots.map((x) => (
+                <li key={x.url}><a href={x.url} target="_blank" rel="noreferrer"><img src={x.url} alt="Submitted screenshot" className="aspect-video w-full rounded-lg border border-slate-200 object-cover" loading="lazy" /></a></li>
+              ))}
+            </ul>
+          )}
         </section>
       )}
 
@@ -539,5 +593,40 @@ function TaskDetail({ courseId, task: t, weekTitle, onChange, onAuthError }: {
         </section>
       )}
     </div>
+  );
+}
+
+/** Peer review progress and anonymous feedback on the student's own work. */
+function PeerStatus({ task: t }: { task: CourseTask }) {
+  const p = t.peer;
+  if (!p) return null;
+  return (
+    <section className="rounded-xl border border-indigo-100 bg-indigo-50/40 p-4">
+      <h3 className="flex items-center gap-1.5 text-sm font-bold text-indigo-900"><Users className="h-4 w-4" /> Peer review</h3>
+      <p className="mt-1 text-sm text-slate-700">
+        {p.assigned ? `${p.completed} of ${p.assigned} anonymous reviews done.` : "No classmates have been assigned yet."}
+        {p.note ? ` ${p.note}` : ""} Your trainer makes the final decision.
+      </p>
+      {p.reviews.length > 0 && (
+        <ul className="mt-3 space-y-2">
+          {p.reviews.map((r, i) => (
+            <li key={i} className="rounded-lg border border-white bg-white p-3 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <b className="text-slate-800">{r.label}</b>
+                <span className="flex items-center gap-2">
+                  <span className="inline-flex items-center gap-0.5 text-amber-500">{Array.from({ length: 5 }, (_, n) => <Star key={n} className={cn("h-3.5 w-3.5", n < r.rating ? "fill-amber-400" : "text-slate-300")} />)}</span>
+                  <span className={cn("rounded-full border px-2 py-0.5 text-[11px] font-semibold", VERDICTS.find((v) => v.key === r.verdict)?.cls)}>{VERDICTS.find((v) => v.key === r.verdict)?.label}</span>
+                </span>
+              </div>
+              <p className="mt-1.5 whitespace-pre-line text-slate-700">{r.remarks}</p>
+              {r.suggestions && <p className="mt-1 text-slate-600"><b>Suggestion:</b> {r.suggestions}</p>}
+              <p className="mt-1.5 flex flex-wrap gap-x-3 text-xs text-slate-500">
+                {CRITERIA.map((c) => <span key={c.key}>{c.label}: {r.criteria[c.key]}/5</span>)}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }

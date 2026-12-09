@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft, Award, CalendarDays, CheckCircle2, Circle, ClipboardList, Download,
-  ExternalLink, FileText, Flag, FolderGit2, LayoutDashboard, ListChecks, Loader2, PlayCircle, Video,
+  ExternalLink, FileText, Flag, FolderGit2, LayoutDashboard, ListChecks, Loader2, PlayCircle, Trophy, Users, Video,
 } from "lucide-react";
 import TaskWorkspace, { type TaskTab } from "@/components/lms/TaskWorkspace";
 import { toast } from "sonner";
@@ -21,7 +21,7 @@ const dateText = (value: string) =>
   });
 
 type Tab = "learn" | "assignments" | "certificate" | "about" | TaskTab;
-const TASK_TABS: readonly string[] = ["overview", "daily", "weekly", "projects", "final"];
+const TASK_TABS: readonly string[] = ["overview", "daily", "weekly", "projects", "final", "reviews", "points"];
 
 /** YouTube / Vimeo links become embeds, direct video files play inline, anything else opens in a new tab. */
 function VideoPlayer({ url, title }: { url: string; title: string }) {
@@ -180,6 +180,8 @@ export default function StudentCourse() {
                       ["weekly", "Weekly Assignments", ClipboardList],
                       ["projects", "Major Projects", FolderGit2],
                       ["final", "Final Project", Flag],
+                      ["reviews", "Peer Reviews", Users],
+                      ["points", "Points", Trophy],
                       ["certificate", "Certificate", Award],
                       ["about", "About", FileText],
                     ] as const)

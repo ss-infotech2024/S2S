@@ -6,6 +6,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
+import http from "node:http";
 import { MongoClient } from "mongodb";
 
 const PORT = 8901;
@@ -16,6 +17,13 @@ const TOKEN = process.env.ADMIN_TOKEN;
 let server;
 let mongo;
 let db;
+// Stands in for GitHub: serves a screenshot image for the daily-task submissions.
+const MOCK_PORT = 8911;
+const mock = http.createServer((req, res) => {
+  res.writeHead(200, { "Content-Type": "image/png" });
+  res.end(Buffer.from("89504e470d0a1a0a", "hex"));
+});
+const SHOT = `http://localhost:${MOCK_PORT}/shot.png`;
 
 const admin = { "x-admin-token": TOKEN, "Content-Type": "application/json" };
 
@@ -54,10 +62,11 @@ before(async () => {
   mongo = new MongoClient(process.env.MONGODB_URI);
   await mongo.connect();
   db = mongo.db(DB);
+  await new Promise(r => mock.listen(MOCK_PORT, r));
 
   server = spawn(process.execPath, ["server/index.js"], {
     cwd: new URL("..", import.meta.url),
-    env: { ...process.env, PORT: String(PORT), MONGODB_DB: DB, SMTP_USER: "", STUDENT_PORTAL_URL: "" },
+    env: { ...process.env, PORT: String(PORT), MONGODB_DB: DB, SMTP_USER: "", STUDENT_PORTAL_URL: "", SCREENSHOT_LINK_HOSTS: "localhost" },
     stdio: ["ignore", "pipe", "pipe"],
   });
   server.stderr.on("data", d => process.stderr.write(`[server] ${d}`));
@@ -79,6 +88,7 @@ before(async () => {
 
 after(async () => {
   server?.kill();
+  mock.close();
   await db?.dropDatabase();
   await mongo?.close();
 });
@@ -151,10 +161,11 @@ test("a student starts, submits, gets changes requested, resubmits and is approv
   assert.equal((await api(taskUrl(ctx.daily1.id, "submission"), { method: "POST", cookie: ctx.a.cookie, body: { github_url: "https://example.com/repo" } })).status, 400);
 
   const submitted = await api(taskUrl(ctx.daily1.id, "submission"), {
-    method: "POST", cookie: ctx.a.cookie, body: { github_url: "https://github.com/asha/fullstack-journey", notes: "First try" },
+    method: "POST", cookie: ctx.a.cookie, body: { github_url: "https://github.com/asha/fullstack-journey", notes: "First try", screenshots: [{ source: "github", url: SHOT }] },
   });
   assert.equal(submitted.status, 200);
-  assert.equal(submitted.data.task.status, "submitted");
+  // No classmates on the course to review it, so it goes straight to the trainer.
+  assert.equal(submitted.data.task.status, "admin_review");
   assert.equal(submitted.data.task.submission.attempt, 1);
 
   const subs = (await api(`/api/admin/task-submissions?course_id=${ctx.mern.id}`, { headers: admin })).data;
@@ -178,7 +189,7 @@ test("a student starts, submits, gets changes requested, resubmits and is approv
   assert.equal(view.progress.approved, 0, "changes requested does not count as completed");
 
   const resubmitted = await api(taskUrl(ctx.daily1.id, "submission"), {
-    method: "POST", cookie: ctx.a.cookie, body: { github_url: "https://github.com/asha/fullstack-journey", notes: "README added" },
+    method: "POST", cookie: ctx.a.cookie, body: { github_url: "https://github.com/asha/fullstack-journey", notes: "README added", screenshots: [{ source: "github", url: SHOT }] },
   });
   assert.equal(resubmitted.data.task.submission.attempt, 2);
   assert.equal((await api(`/api/admin/task-submissions/${sub.id}/review`, { method: "POST", headers: admin, body: { action: "approve", feedback: "Well done" } })).data.status, "approved");
@@ -186,7 +197,8 @@ test("a student starts, submits, gets changes requested, resubmits and is approv
   view = (await api(`/api/student/courses/${ctx.mern.id}/tasks`, { cookie: ctx.a.cookie })).data;
   task = view.tasks.find(t => t.id === ctx.daily1.id);
   assert.equal(task.status, "approved");
-  assert.ok(task.submission.history.map(h => h.status).join(",").startsWith("in_progress,submitted,under_review,changes_requested,submitted,approved"));
+  assert.ok(task.submission.history.map(h => h.status).join(",").startsWith("in_progress,submitted,admin_review,under_review,changes_requested,submitted,admin_review,approved"));
+  assert.equal(task.submission.previous_attempts.length, 1, "the first attempt is kept");
   assert.equal(view.progress.approved, 1);
   assert.equal(view.progress.percent, Math.round(100 / 68));
   assert.equal((await api(taskUrl(ctx.daily1.id, "submission"), { method: "POST", cookie: ctx.a.cookie, body: { github_url: "https://github.com/asha/x" } })).status, 409);

@@ -156,15 +156,51 @@ export const evaluateSubmission = async (id: string, body: { marks: number; feed
   return call(`assignment_submissions/${encodeURIComponent(id)}/evaluate`, { method: "POST", body: JSON.stringify(body) });
 };
 // Task-based courses (daily tasks, weekly assignments, projects)
-export type TaskReviewAction = "start_review" | "approve" | "request_changes";
+export type TaskReviewAction = "start_review" | "approve" | "request_changes" | "reject";
 export const listTaskSubmissions = async (q: { course_id?: string; status?: string; studentId?: string }): Promise<Row[]> => {
   needApi();
   const params = Object.fromEntries(Object.entries(q).filter(([, v]) => v)) as Record<string, string>;
   return call(`admin/task-submissions?${new URLSearchParams(params)}`);
 };
-export const reviewTaskSubmission = async (id: string, body: { action: TaskReviewAction; feedback?: string }): Promise<Row> => {
+export const reviewTaskSubmission = async (id: string, body: { action: TaskReviewAction; feedback?: string; judgements?: Record<string, string> }): Promise<Row> => {
   needApi();
   return call(`admin/task-submissions/${encodeURIComponent(id)}/review`, { method: "POST", body: JSON.stringify(body) });
+};
+const qs = (q: Record<string, string | number | undefined>) =>
+  new URLSearchParams(Object.fromEntries(Object.entries(q).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)])));
+
+// Peer review, points, reviewer trust and LMS settings
+export const getLmsSettings = async (): Promise<{ settings: Row; providers: { cloudinary: boolean; imagekit: boolean } }> => { needApi(); return call("admin/lms-settings"); };
+export const saveLmsSettings = async (settings: Row): Promise<{ settings: Row; providers: { cloudinary: boolean; imagekit: boolean } }> => {
+  needApi();
+  return call("admin/lms-settings", { method: "PUT", body: JSON.stringify(settings) });
+};
+export const getWeeklyVerification = async (courseId: string, week?: number): Promise<Row> => { needApi(); return call(`admin/weekly-verification?${qs({ course_id: courseId, week })}`); };
+export const bulkApprove = async (ids: string[], feedback = ""): Promise<{ approved: string[]; skipped: { id: string; reason: string }[] }> => {
+  needApi();
+  return call("admin/task-submissions/bulk-approve", { method: "POST", body: JSON.stringify({ ids, feedback }) });
+};
+export const listPeerAssignments = async (q: { course_id?: string; status?: string; page?: number; limit?: number }): Promise<{ total: number; page: number; limit: number; items: Row[] }> => {
+  needApi();
+  return call(`admin/peer-reviews?${qs(q)}`);
+};
+export const listReviewers = async (courseId?: string): Promise<Row[]> => { needApi(); return call(`admin/reviewers?${qs({ course_id: courseId })}`); };
+export const reviewerAction = async (studentId: string, body: { action: "suspend" | "restore" | "flag" | "unflag" | "penalty"; reason?: string; points?: number }): Promise<Row> => {
+  needApi();
+  return call(`admin/reviewers/${encodeURIComponent(studentId)}/action`, { method: "POST", body: JSON.stringify(body) });
+};
+export const listAuditLogs = async (q: { studentId?: string; submission_id?: string; page?: number; limit?: number }): Promise<{ total: number; page: number; limit: number; items: Row[] }> => {
+  needApi();
+  return call(`admin/audit-logs?${qs(q)}`);
+};
+export const getPointsBoard = async (courseId?: string): Promise<Row[]> => { needApi(); return call(`admin/points?${qs({ course_id: courseId })}`); };
+export const getPointTransactions = async (studentId: string, page = 1): Promise<{ total: number; items: Row[] }> => {
+  needApi();
+  return call(`admin/points/transactions?${qs({ studentId, page, limit: 20 })}`);
+};
+export const adjustPoints = async (body: { studentId: string; points: number; reason: string; course_id?: string }) => {
+  needApi();
+  return call("admin/points/adjust", { method: "POST", body: JSON.stringify(body) });
 };
 export const getTaskProgress = async (courseId: string): Promise<{ total_tasks: number; students: Row[] }> => {
   needApi();

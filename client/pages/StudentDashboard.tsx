@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { BookOpen, LogOut } from "lucide-react";
+import { Award, BookOpen, LogOut, ShieldCheck, Users } from "lucide-react";
 import { toast } from "sonner";
 import Layout from "@/components/site/Layout";
 import { getCourseById } from "@/data/courses";
@@ -9,6 +9,7 @@ import {
   logoutStudent,
   studentFetch,
   type AssignedCourse,
+  type LmsProfile,
   type StudentProfile,
 } from "@/lib/studentApi";
 
@@ -17,7 +18,15 @@ export default function StudentDashboard() {
   const [courses, setCourses] = useState<AssignedCourse[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [lms, setLms] = useState<LmsProfile | null>(null);
   const navigate = useNavigate();
+  const taskCourse = courses.find((c) => c.tasks_enabled);
+
+  // Points and peer review summary, only for students on a task-based course.
+  useEffect(() => {
+    if (!taskCourse) return;
+    studentFetch<LmsProfile>("/api/student/lms-profile").then(setLms).catch(() => setLms(null));
+  }, [taskCourse?.id]);
 
   useEffect(() => {
     let active = true;
@@ -92,6 +101,24 @@ export default function StudentDashboard() {
                   <LogOut className="h-4 w-4" /> Logout
                 </button>
               </header>
+
+              {taskCourse && lms && (
+                <section aria-label="My progress summary" className="mb-6 grid gap-3 sm:grid-cols-3">
+                  <Link to={`/student-dashboard/courses/${taskCourse.id}?tab=points`} className="rounded-xl border border-violet-100 bg-white p-4 transition hover:shadow-md">
+                    <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500"><Award className="h-4 w-4 text-violet-600" /> My points</p>
+                    <p className="mt-1 text-2xl font-extrabold text-slate-900">{lms.points.total}</p>
+                  </Link>
+                  <Link to={`/student-dashboard/courses/${taskCourse.id}?tab=reviews`} className="rounded-xl border border-violet-100 bg-white p-4 transition hover:shadow-md">
+                    <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500"><Users className="h-4 w-4 text-violet-600" /> Pending peer reviews</p>
+                    <p className="mt-1 text-2xl font-extrabold text-slate-900">{lms.peer_reviews.pending}</p>
+                  </Link>
+                  <Link to={`/student-dashboard/courses/${taskCourse.id}?tab=reviews`} className="rounded-xl border border-violet-100 bg-white p-4 transition hover:shadow-md">
+                    <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500"><ShieldCheck className="h-4 w-4 text-violet-600" /> Reviewer accuracy</p>
+                    <p className="mt-1 text-2xl font-extrabold text-slate-900">{lms.reputation.accuracy === null ? "—" : `${lms.reputation.accuracy}%`}</p>
+                    <p className="text-xs text-slate-500">{lms.reputation.credibility} · {lms.reputation.reviews_completed} reviews</p>
+                  </Link>
+                </section>
+              )}
 
               <section id="my-courses" aria-labelledby="my-courses-heading">
                 <h2 id="my-courses-heading" className="mb-4 text-xl font-bold text-slate-900">

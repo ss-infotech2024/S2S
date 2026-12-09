@@ -12,6 +12,10 @@ import Assignments from "./Assignments";
 import Certificates from "./Certificates";
 import CourseTasks from "./CourseTasks";
 import TaskReviews from "./TaskReviews";
+import WeeklyVerification from "./WeeklyVerification";
+import PeerReviews from "./PeerReviews";
+import Points from "./Points";
+import LmsSettings from "./LmsSettings";
 
 const ID = import.meta.env.VITE_ADMIN_ID ?? "admin@123";
 const PASSWORD = import.meta.env.VITE_ADMIN_PASSWORD ?? "admin@123";
@@ -117,6 +121,10 @@ export default function App() {
             <Route path="/certificates" element={<Certificates />} />
             <Route path="/course-tasks" element={<CourseTasks />} />
             <Route path="/task-reviews" element={<TaskReviews />} />
+            <Route path="/weekly-verification" element={<WeeklyVerification />} />
+            <Route path="/peer-reviews" element={<PeerReviews />} />
+            <Route path="/points" element={<Points />} />
+            <Route path="/lms-settings" element={<LmsSettings />} />
             <Route path="/:name" element={<ResourcePage />} />
           </Routes>
         </main>

@@ -136,8 +136,20 @@ export type AssignedCourseDetails = AssignedCourse & {
 };
 
 export type TaskType = "daily" | "weekly" | "project" | "final";
-export type TaskStatus = "not_started" | "in_progress" | "submitted" | "under_review" | "changes_requested" | "approved";
+export type TaskStatus =
+  | "not_started" | "in_progress" | "submitted" | "peer_review" | "admin_review"
+  | "under_review" | "changes_requested" | "approved" | "rejected";
 export type LinkRequirement = "required" | "optional" | "not_needed";
+
+export type Screenshot = {
+  id?: string;
+  url: string;
+  source: "upload" | "github";
+  provider?: string;
+  public_id?: string | null;
+  file_id?: string | null;
+  uploaded_at?: string | null;
+};
 
 export type TaskSubmission = {
   status: Exclude<TaskStatus, "not_started">;
@@ -145,6 +157,9 @@ export type TaskSubmission = {
   live_url: string;
   linkedin_url: string;
   notes: string;
+  screenshots: Screenshot[];
+  points_awarded: number;
+  previous_attempts: { attempt: number; submitted_at: string; status: string; feedback: string; github_url: string; screenshots: Screenshot[] }[];
   attempt: number;
   started_at: string | null;
   submitted_at: string | null;
@@ -152,6 +167,29 @@ export type TaskSubmission = {
   late: boolean;
   feedback: string;
   history: { status: TaskStatus; at: string; feedback: string; attempt: number | null }[];
+};
+
+export type GuideSections = {
+  what: string;
+  why: string;
+  concepts: string[];
+  steps: string[];
+  output: string;
+  screenshots: string[];
+  github: string;
+  mistakes: string[];
+  submission: string[];
+};
+
+export type PeerCriteria = { completion: number; screenshots: number; github: number; requirements: number; quality: number };
+export type PeerVerdict = "genuine" | "needs_improvement" | "suspicious";
+
+/** What the author sees about peer reviews of their work — never who wrote them. */
+export type AuthorPeerInfo = {
+  assigned: number;
+  completed: number;
+  note: string;
+  reviews: { label: string; rating: number; verdict: PeerVerdict; criteria: PeerCriteria; remarks: string; suggestions: string; submitted_at: string; attempt: number }[];
 };
 
 export type CourseTask = {
@@ -168,10 +206,60 @@ export type CourseTask = {
   difficulty: "Beginner" | "Intermediate" | "Advanced";
   due_date: string;
   overdue: boolean;
-  requirements: { github?: LinkRequirement; live_url?: LinkRequirement; linkedin?: LinkRequirement };
+  requirements: { github?: LinkRequirement; live_url?: LinkRequirement; linkedin?: LinkRequirement; screenshots?: LinkRequirement };
   status: TaskStatus;
   submission: TaskSubmission | null;
+  guide: { en: GuideSections; hi: GuideSections; hi_fallback: boolean } | null;
+  peer: AuthorPeerInfo | null;
+  peer_review: boolean;
 };
+
+export type LmsConfig = {
+  screenshots: { provider: "none" | "cloudinary" | "imagekit"; max_count: number; max_size_mb: number; allow_github_links: boolean; formats: string[] };
+  peer_review: { enabled: boolean; task_types: TaskType[]; reviewers_per_submission: number; deadline_days: number };
+  points: Record<string, number>;
+};
+
+export type UploadSignature = {
+  provider: "cloudinary" | "imagekit";
+  folder: string;
+  upload_url: string;
+  fields: Record<string, string | number>;
+  max_size_mb: number;
+  max_count: number;
+};
+
+export type PeerAssignment = {
+  id: string;
+  label: string;
+  status: "pending" | "submitted" | "expired" | "cancelled";
+  assigned_at: string;
+  due_at: string;
+  task: { id: string; type: TaskType; week: number; day: number | null; title: string; topic: string; description: string; instructions: string[]; expected_output: string } | null;
+  submission: { github_url: string; screenshots: { id: string; url: string }[]; submitted_at: string; attempt: number } | null;
+  review: { criteria: PeerCriteria; rating: number; verdict: PeerVerdict; remarks: string; suggestions: string; submitted_at: string; judgement: "correct" | "incorrect" | "neutral" | null } | null;
+};
+
+export type ReviewerReputation = {
+  status: "active" | "warned" | "restricted" | "suspended";
+  accuracy: number | null;
+  reviews_completed: number;
+  correct: number;
+  incorrect: number;
+  expired: number;
+  credibility: string;
+};
+
+export type PeerReviewsResponse = { pending: PeerAssignment[]; completed: PeerAssignment[]; reputation: ReviewerReputation; can_review: boolean };
+
+export type LmsProfile = {
+  points: { total: number; by_kind: Record<string, number>; recent: { id: string; kind: string; points: number; note: string; created_at: string }[] };
+  approved: Record<TaskType, number>;
+  reputation: ReviewerReputation;
+  peer_reviews: { pending: number };
+};
+
+export type LeaderboardResponse = { leaderboard: { rank: number; name: string; points: number; me: boolean }[]; me: { rank: number; name: string; points: number } | null };
 
 export type TaskProgress = {
   total: number;
