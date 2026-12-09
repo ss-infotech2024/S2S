@@ -27,6 +27,13 @@ export type AssignedCourse = {
   duration: string;
   progress?: number;
   totalLessons?: number;
+  totalTasks?: number;
+  approvedTasks?: number;
+  status?: "available" | "coming_soon" | "inactive";
+  /** Task-based learning (daily tasks, assignments, projects) */
+  tasks_enabled?: boolean;
+  /** Video/lesson content; switched off for task-only courses */
+  lectures_enabled?: boolean;
 };
 
 export type LessonResource =
@@ -50,6 +57,8 @@ export type CompletionStatus = {
   progress: number;
   completedLessonIds: string[];
   totalLessons: number;
+  totalTasks?: number;
+  approvedTasks?: number;
   requirements: { key: string; label: string; met: boolean }[];
   eligible: boolean;
   requiresApproval: boolean;
@@ -121,8 +130,62 @@ export type AssignedCourseDetails = AssignedCourse & {
   schedule?: string;
   batches: StudentBatch[];
   curriculum: CourseModule[];
+  task_weeks?: { number: number; title: string }[];
   completion: CompletionStatus;
   certificate: CertificateInfo | null;
+};
+
+export type TaskType = "daily" | "weekly" | "project" | "final";
+export type TaskStatus = "not_started" | "in_progress" | "submitted" | "under_review" | "changes_requested" | "approved";
+export type LinkRequirement = "required" | "optional" | "not_needed";
+
+export type TaskSubmission = {
+  status: Exclude<TaskStatus, "not_started">;
+  github_url: string;
+  live_url: string;
+  linkedin_url: string;
+  notes: string;
+  attempt: number;
+  started_at: string | null;
+  submitted_at: string | null;
+  reviewed_at: string | null;
+  late: boolean;
+  feedback: string;
+  history: { status: TaskStatus; at: string; feedback: string; attempt: number | null }[];
+};
+
+export type CourseTask = {
+  id: string;
+  type: TaskType;
+  week: number;
+  day: number | null;
+  order: number;
+  title: string;
+  topic: string;
+  description: string;
+  instructions: string[];
+  expected_output: string;
+  difficulty: "Beginner" | "Intermediate" | "Advanced";
+  due_date: string;
+  overdue: boolean;
+  requirements: { github?: LinkRequirement; live_url?: LinkRequirement; linkedin?: LinkRequirement };
+  status: TaskStatus;
+  submission: TaskSubmission | null;
+};
+
+export type TaskProgress = {
+  total: number;
+  approved: number;
+  percent: number;
+  byType: Record<TaskType, { total: number; approved: number }>;
+  byStatus: Record<TaskStatus, number>;
+};
+
+export type CourseTasksResponse = {
+  course: { id: string; title: string; task_weeks: { number: number; title: string }[] };
+  start_date: string;
+  progress: TaskProgress;
+  tasks: CourseTask[];
 };
 
 export class ApiError extends Error {

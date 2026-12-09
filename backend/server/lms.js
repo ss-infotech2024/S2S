@@ -259,10 +259,36 @@ export function createLms(ctx) {
         : { key: `assignment:${a.id}`, label: `Submit "${a.title}" and get it evaluated`, met: evaluated });
     }
 
+    // Task-based courses: progress counts admin-approved tasks only, and the certificate needs
+    // every weekly assignment, major project and the final project approved.
+    let taskProgress = null;
+    if (course.tasks_enabled === true) {
+      const tasks = await collections.course_tasks.find({ course_id: course.id, published: { $ne: false } }).toArray();
+      const approved = new Set(
+        (await collections.task_submissions.find({ studentId, course_id: course.id, status: "approved" }).toArray())
+          .map(s => s.task_id)
+      );
+      const graded = tasks.filter(t => t.type !== "daily");
+      const gradedDone = graded.filter(t => approved.has(t.id)).length;
+      taskProgress = { total: tasks.length, approved: tasks.filter(t => approved.has(t.id)).length };
+      if (graded.length) {
+        requirements.push({
+          key: "tasks",
+          label: `Get all weekly assignments, major projects and the final project approved (${gradedDone}/${graded.length})`,
+          met: gradedDone === graded.length
+        });
+      }
+    }
+
+    const lessonProgress = lessons.length ? Math.round((completedLessonIds.length / lessons.length) * 100) : 0;
     return {
-      progress: lessons.length ? Math.round((completedLessonIds.length / lessons.length) * 100) : 0,
+      progress: taskProgress
+        ? (taskProgress.total ? Math.round((taskProgress.approved / taskProgress.total) * 100) : 0)
+        : lessonProgress,
       completedLessonIds,
       totalLessons: lessons.length,
+      totalTasks: taskProgress?.total ?? 0,
+      approvedTasks: taskProgress?.approved ?? 0,
       requirements,
       eligible: requirements.length > 0 && requirements.every(r => r.met),
       requiresApproval: config.require_admin_approval

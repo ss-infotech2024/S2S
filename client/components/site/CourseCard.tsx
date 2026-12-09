@@ -292,6 +292,12 @@ export default function CourseCard({ course }: { course: Course }) {
         {/* Gradient wash for badge legibility + hover depth */}
         <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-black/0 to-black/0 opacity-70 transition-opacity duration-300 group-hover:opacity-90" />
 
+        {course.status === "coming_soon" && (
+          <span className="absolute right-3 top-3 rounded-full bg-amber-400 px-3 py-1 text-xs font-bold text-amber-950 shadow-sm">
+            Coming Soon
+          </span>
+        )}
+
         {/* Category badge */}
         <div className="absolute left-3 top-3">
           <span className="rounded-full bg-white/95 px-3 py-1 text-xs font-semibold text-[#171034] shadow-sm backdrop-blur-sm">
@@ -378,14 +384,23 @@ export default function CourseCard({ course }: { course: Course }) {
 
         {/* CTA row — pinned to bottom, consistent across every card */}
         <div className="mt-4 flex items-center gap-2.5 border-t border-slate-100 pt-4">
-          <Link to={`/enroll/${course.id}`} className="flex-1">
-            <motion.div whileTap={{ scale: 0.97 }}>
-              <Button className="w-full gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-purple-600 font-semibold text-white shadow-md shadow-indigo-600/20 transition-all duration-300 hover:from-blue-700 hover:to-purple-700 hover:shadow-lg">
-                {/* <SparklesIcon className="h-4 w-4" aria-hidden="true" /> */}
-                Enroll
-              </Button>
-            </motion.div>
-          </Link>
+          {course.status === "coming_soon" ? (
+            <Link to="/contact" className="flex-1" aria-label={`Get notified when ${course.title} opens`}>
+              <motion.div whileTap={{ scale: 0.97 }}>
+                <Button variant="outline" className="w-full rounded-xl border-amber-300 font-semibold text-amber-800 hover:bg-amber-50">
+                  Notify Me
+                </Button>
+              </motion.div>
+            </Link>
+          ) : (
+            <Link to={`/enroll/${course.id}`} className="flex-1">
+              <motion.div whileTap={{ scale: 0.97 }}>
+                <Button className="w-full gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-purple-600 font-semibold text-white shadow-md shadow-indigo-600/20 transition-all duration-300 hover:from-blue-700 hover:to-purple-700 hover:shadow-lg">
+                  Enroll
+                </Button>
+              </motion.div>
+            </Link>
+          )}
 
           <Link
             to={`/courses/${course.id}`}

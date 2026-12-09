@@ -1,0 +1,294 @@
+// Course Tasks — weeks, daily tasks, weekly assignments, major projects and the final project for task-based courses.
+import { useEffect, useMemo, useState, FormEvent } from "react";
+import { useSearchParams } from "react-router-dom";
+import { listRows, saveRow, deleteRow, listTaskSubmissions, Row } from "./store";
+
+const TYPES = [
+  { key: "daily", label: "Daily task" },
+  { key: "weekly", label: "Weekly assignment" },
+  { key: "project", label: "Major project" },
+  { key: "final", label: "Final project" },
+] as const;
+const typeLabel = (t: string) => TYPES.find((x) => x.key === t)?.label ?? t;
+const LEVELS = [
+  { key: "required", label: "Required" },
+  { key: "optional", label: "Optional" },
+  { key: "not_needed", label: "Not needed" },
+];
+const LINKS = [
+  { key: "github", label: "GitHub repository" },
+  { key: "live_url", label: "Live project URL" },
+  { key: "linkedin", label: "LinkedIn post" },
+];
+const reqShort = (r: Row = {}) =>
+  LINKS.map((l) => (r[l.key] === "required" ? l.key === "live_url" ? "Live" : l.key === "github" ? "GitHub" : "LinkedIn" : ""))
+    .filter(Boolean).join(" · ") || "—";
+
+const blank = (course_id: string, type = "daily", week = 1): Row => ({
+  course_id, type, week, day: type === "daily" ? (week - 1) * 7 + 1 : null, title: "", topic: "", description: "",
+  instructions: [], expected_output: "", difficulty: "Beginner", due_day: type === "daily" ? (week - 1) * 7 + 1 : week * 7,
+  due_date: "", order: 0, published: true,
+  requirements: type === "daily" || type === "weekly"
+    ? { github: "required", live_url: "optional", linkedin: "optional" }
+    : { github: "required", live_url: "required", linkedin: "required" },
+});
+
+export default function CourseTasks() {
+  const [params, setParams] = useSearchParams();
+  const [courses, setCourses] = useState<Row[]>([]);
+  const [tasks, setTasks] = useState<Row[]>([]);
+  const [subs, setSubs] = useState<Row[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [section, setSection] = useState<string>("all");
+  const [week, setWeek] = useState<string>("");
+  const [editing, setEditing] = useState<Row | null>(null);
+  const [weeksOpen, setWeeksOpen] = useState(false);
+  const [toast, setToast] = useState("");
+  const say = (m: string, ms = 3500) => { setToast(m); setTimeout(() => setToast(""), ms); };
+
+  const courseId = params.get("course") ?? "";
+  const course = courses.find((c) => c.id === courseId);
+
+  const load = async () => {
+    try {
+      const [c, t] = await Promise.all([listRows("courses"), listRows("course_tasks")]);
+      setCourses(c); setTasks(t);
+      // Default to the first task-enabled course.
+      if (!params.get("course")) {
+        const first = c.find((x) => x.tasks_enabled) ?? c[0];
+        if (first) setParams({ course: first.id }, { replace: true });
+      }
+    } catch (e) { say(`Could not load: ${e instanceof Error ? e.message : "server unreachable"}`, 6000); }
+    setLoading(false);
+  };
+  useEffect(() => { document.title = "Course Tasks · Skill Training Center Admin"; load(); }, []);
+  useEffect(() => {
+    if (!courseId) return;
+    listTaskSubmissions({ course_id: courseId }).then(setSubs).catch(() => setSubs([]));
+  }, [courseId]);
+
+  const courseTasks = useMemo(() => tasks.filter((t) => t.course_id === courseId), [tasks, courseId]);
+  const weeks = useMemo(() => {
+    const fromTasks = courseTasks.map((t) => Number(t.week));
+    const fromCourse = (course?.task_weeks ?? []).map((w: Row) => Number(w.number));
+    return [...new Set([...fromCourse, ...fromTasks])].filter(Boolean).sort((a, b) => a - b);
+  }, [courseTasks, course]);
+  const weekTitle = (n: number) => (course?.task_weeks ?? []).find((w: Row) => Number(w.number) === n)?.title ?? "";
+  const subCount = (taskId: string) => subs.filter((s) => s.task_id === taskId).length;
+  const counts = useMemo(() => Object.fromEntries(TYPES.map((t) => [t.key, courseTasks.filter((x) => x.type === t.key).length])), [courseTasks]);
+
+  const list = courseTasks
+    .filter((t) => (section === "all" || t.type === section) && (!week || Number(t.week) === Number(week)))
+    .sort((a, b) =>
+      TYPES.findIndex((x) => x.key === a.type) - TYPES.findIndex((x) => x.key === b.type) ||
+      Number(a.week) - Number(b.week) || Number(a.day ?? 0) - Number(b.day ?? 0) || Number(a.order ?? 0) - Number(b.order ?? 0));
+
+  const save = async (v: Row) => {
+    try { await saveRow("course_tasks", v); } catch (e) { return say(`Could not save: ${e instanceof Error ? e.message : "server unreachable"}`, 6000); }
+    setEditing(null); say(v.id ? "Task saved" : "Task added"); load();
+  };
+  const remove = async (r: Row) => {
+    if (!confirm(`Delete "${r.title}"? This can't be undone.`)) return;
+    try { await deleteRow("course_tasks", r.id); } catch (e) { return say(e instanceof Error ? e.message : "Could not delete", 6000); }
+    say("Task deleted"); load();
+  };
+  const enableTasks = async () => {
+    if (!course) return;
+    try { await saveRow("courses", { ...course, tasks_enabled: true }); } catch (e) { return say(e instanceof Error ? e.message : "Could not update", 6000); }
+    say("Task-based learning turned on for this course"); load();
+  };
+
+  return (
+    <>
+      <header className="bar">
+        <h2>Course Tasks <small>{courseTasks.length}</small></h2>
+        <select value={courseId} onChange={(e) => { setParams({ course: e.target.value }); setWeek(""); }} aria-label="Course">
+          {courses.map((c) => <option key={c.id} value={c.id}>{c.title}{c.tasks_enabled ? "" : " (tasks off)"}</option>)}
+        </select>
+        <button onClick={() => setWeeksOpen(true)} disabled={!course}>Weeks</button>
+        <button className="primary" onClick={() => setEditing(blank(courseId, section === "all" ? "daily" : section, Number(week) || 1))} disabled={!course}>Add task</button>
+      </header>
+
+      {course && !course.tasks_enabled && (
+        <div className="notice">
+          Task-based learning is off for <b>{course.title}</b>, so students won't see these tasks.
+          <button className="primary" onClick={enableTasks}>Turn it on</button>
+        </div>
+      )}
+
+      <div className="cm-tools">
+        <div className="cm-tabs" role="tablist" aria-label="Section">
+          {[{ key: "all", label: "All" }, ...TYPES].map((t) => (
+            <button key={t.key} role="tab" aria-selected={section === t.key} className={section === t.key ? "on" : ""} onClick={() => setSection(t.key)}>
+              {t.key === "all" ? "All" : t.label.replace(/^\w/, (c) => c.toUpperCase())}<b>{t.key === "all" ? courseTasks.length : counts[t.key]}</b>
+            </button>
+          ))}
+        </div>
+        <select value={week} onChange={(e) => setWeek(e.target.value)} aria-label="Week">
+          <option value="">All weeks</option>
+          {weeks.map((w) => <option key={w} value={w}>Week {w}{weekTitle(w) ? ` — ${weekTitle(w)}` : ""}</option>)}
+        </select>
+      </div>
+
+      <div className="scroll">
+        <table>
+          <thead><tr><th>When</th><th>Task</th><th>Type</th><th>Level</th><th>Due</th><th>Required links</th><th>Submissions</th><th>Status</th><th /></tr></thead>
+          <tbody>
+            {list.map((r) => (
+              <tr key={r.id} className={r.published === false ? "muted" : ""}>
+                <td>{r.type === "daily" ? `W${r.week} · Day ${r.day}` : `Week ${r.week}`}</td>
+                <td><button className="linkish" onClick={() => setEditing(r)}>{r.title}</button><div className="crm-none">{r.topic}</div></td>
+                <td>{typeLabel(r.type)}</td>
+                <td>{r.difficulty}</td>
+                <td>{r.due_date || `Day ${r.due_day}`}</td>
+                <td>{reqShort(r.requirements)}</td>
+                <td>{subCount(r.id) || "—"}</td>
+                <td><span className={`tag${r.published !== false ? " on" : ""}`}>{r.published !== false ? "Published" : "Hidden"}</span></td>
+                <td className="act">
+                  <button onClick={() => setEditing(r)}>Edit</button>
+                  <button onClick={() => save({ ...r, published: r.published === false })}>{r.published === false ? "Publish" : "Unpublish"}</button>
+                  <button className="danger" onClick={() => remove(r)}>Delete</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {!loading && course && !list.length && (
+        <p className="empty">{courseTasks.length ? "No tasks match this filter." : "No tasks for this course yet. Select “Add task” to create the first one."}</p>
+      )}
+
+      {editing && <TaskForm row={editing} weekTitle={weekTitle} onSave={save} onClose={() => setEditing(null)} />}
+      {weeksOpen && course && (
+        <WeeksEditor
+          course={course}
+          weeksInUse={[...new Set(courseTasks.map((t) => Number(t.week)))]}
+          onClose={() => setWeeksOpen(false)}
+          onSaved={() => { setWeeksOpen(false); say("Weeks saved"); load(); }}
+          onError={(m) => say(m, 6000)}
+        />
+      )}
+      {toast && <div className="toast" role="status">{toast}</div>}
+    </>
+  );
+}
+
+function TaskForm({ row, weekTitle, onSave, onClose }: { row: Row; weekTitle: (n: number) => string; onSave: (v: Row) => void; onClose: () => void }) {
+  const [v, setV] = useState<Row>({ ...row, instructionsText: (row.instructions ?? []).join("\n") });
+  const [err, setErr] = useState("");
+  const set = (k: string, val: unknown) => setV((p) => ({ ...p, [k]: val }));
+  const setReq = (k: string, val: string) => setV((p) => ({ ...p, requirements: { ...(p.requirements ?? {}), [k]: val } }));
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!String(v.title).trim()) return setErr("Enter a title.");
+    const weekN = Number(v.week);
+    if (!Number.isInteger(weekN) || weekN < 1) return setErr("Week must be 1 or more.");
+    if (v.type === "daily" && !(Number(v.day) >= 1)) return setErr("Day must be 1 or more.");
+    const { instructionsText, ...rest } = v;
+    onSave({
+      ...rest,
+      week: weekN,
+      day: v.type === "daily" ? Number(v.day) : null,
+      due_day: Number(v.due_day) || (v.type === "daily" ? Number(v.day) : weekN * 7),
+      order: Number(v.order) || 0,
+      instructions: String(instructionsText ?? "").split("\n").map((x) => x.trim()).filter(Boolean),
+    });
+  };
+  return (
+    <div className="scrim" onClick={onClose}>
+      <form className="panel wide" onClick={(e) => e.stopPropagation()} onSubmit={submit} noValidate>
+        <h3>{v.id ? "Edit" : "Add"} task</h3>
+        <div className="fgrid">
+          <label><span>Type <i>*</i></span>
+            <select value={v.type} onChange={(e) => set("type", e.target.value)}>
+              {TYPES.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
+            </select>
+          </label>
+          <label><span>Week <i>*</i></span>
+            <input type="number" min={1} value={v.week ?? ""} onChange={(e) => set("week", e.target.value)} />
+            {weekTitle(Number(v.week)) && <em>{weekTitle(Number(v.week))}</em>}
+          </label>
+          {v.type === "daily" && (
+            <label><span>Day number <i>*</i></span><input type="number" min={1} value={v.day ?? ""} onChange={(e) => set("day", e.target.value)} /></label>
+          )}
+          <label>Difficulty
+            <select value={v.difficulty} onChange={(e) => set("difficulty", e.target.value)}>
+              {["Beginner", "Intermediate", "Advanced"].map((d) => <option key={d}>{d}</option>)}
+            </select>
+          </label>
+        </div>
+        <label><span>Title <i>*</i></span><input value={v.title} onChange={(e) => set("title", e.target.value)} /></label>
+        <label>Topic<input value={v.topic ?? ""} onChange={(e) => set("topic", e.target.value)} /></label>
+        <label>Description<textarea rows={3} value={v.description ?? ""} onChange={(e) => set("description", e.target.value)} /></label>
+        <label>Instructions<textarea rows={6} value={v.instructionsText} onChange={(e) => set("instructionsText", e.target.value)} /><em>One step per line.</em></label>
+        <label>Expected output<textarea rows={2} value={v.expected_output ?? ""} onChange={(e) => set("expected_output", e.target.value)} /></label>
+        <div className="fgrid">
+          <label>Due — days after the student starts
+            <input type="number" min={1} value={v.due_day ?? ""} onChange={(e) => set("due_day", e.target.value)} />
+            <em>Day 1 is the student's start date.</em>
+          </label>
+          <label>Or a fixed due date
+            <input type="date" value={v.due_date ?? ""} onChange={(e) => set("due_date", e.target.value)} />
+            <em>Overrides the day count for everyone.</em>
+          </label>
+        </div>
+        <fieldset className="reqs">
+          <legend>Submission requirements</legend>
+          {LINKS.map((l) => (
+            <label key={l.key}>{l.label}
+              <select value={v.requirements?.[l.key] ?? "optional"} onChange={(e) => setReq(l.key, e.target.value)}>
+                {LEVELS.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
+              </select>
+            </label>
+          ))}
+        </fieldset>
+        <label>Sort order<input type="number" value={v.order ?? 0} onChange={(e) => set("order", e.target.value)} /><em>Lower numbers appear first within the same week and day.</em></label>
+        <label className="check"><input type="checkbox" checked={v.published !== false} onChange={(e) => set("published", e.target.checked)} />Published (visible to students)</label>
+        {err && <b className="ferr">{err}</b>}
+        <div className="row">
+          <button type="button" onClick={onClose}>Cancel</button>
+          <button className="primary">Save task</button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function WeeksEditor({ course, weeksInUse, onClose, onSaved, onError }: {
+  course: Row; weeksInUse: number[]; onClose: () => void; onSaved: () => void; onError: (m: string) => void;
+}) {
+  const initial: Row[] = (course.task_weeks?.length ? course.task_weeks : weeksInUse.sort((a, b) => a - b).map((n) => ({ number: n, title: "" })));
+  const [weeks, setWeeks] = useState<Row[]>(initial.map((w) => ({ ...w })));
+  const [busy, setBusy] = useState(false);
+  const update = (i: number, k: string, val: unknown) => setWeeks((ws) => ws.map((w, j) => (j === i ? { ...w, [k]: val } : w)));
+  const add = () => setWeeks((ws) => [...ws, { number: Math.max(0, ...ws.map((w) => Number(w.number) || 0)) + 1, title: "" }]);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const clean = weeks.map((w) => ({ number: Number(w.number), title: String(w.title ?? "").trim() })).filter((w) => w.number > 0);
+    if (new Set(clean.map((w) => w.number)).size !== clean.length) return onError("Each week number can only be used once.");
+    setBusy(true);
+    try { await saveRow("courses", { ...course, task_weeks: clean }); onSaved(); }
+    catch (err) { onError(err instanceof Error ? err.message : "Could not save"); }
+    setBusy(false);
+  };
+  return (
+    <div className="scrim" onClick={onClose}>
+      <form className="panel" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
+        <h3>Weeks · {course.title}</h3>
+        <p className="crm-none">Week titles appear above each week's daily tasks for students. Add a week here, then add its tasks.</p>
+        {weeks.map((w, i) => (
+          <div key={i} className="lms-row">
+            <input type="number" min={1} value={w.number} onChange={(e) => update(i, "number", e.target.value)} aria-label="Week number" style={{ maxWidth: 80 }} />
+            <input value={w.title} placeholder="e.g. HTML and CSS Fundamentals" onChange={(e) => update(i, "title", e.target.value)} aria-label="Week title" />
+            <button type="button" className="danger" onClick={() => setWeeks((ws) => ws.filter((_, j) => j !== i))} disabled={weeksInUse.includes(Number(w.number))} title={weeksInUse.includes(Number(w.number)) ? "This week has tasks" : "Remove week"}>✕</button>
+          </div>
+        ))}
+        <button type="button" onClick={add}>Add week</button>
+        <div className="row">
+          <button type="button" onClick={onClose}>Cancel</button>
+          <button className="primary" disabled={busy}>Save weeks</button>
+        </div>
+      </form>
+    </div>
+  );
+}

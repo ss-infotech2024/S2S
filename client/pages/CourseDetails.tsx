@@ -25,7 +25,7 @@ import {
 import { CheckBadgeIcon as CheckBadgeSolid } from "@heroicons/react/24/solid";
 
 import Layout from "@/components/site/Layout";
-import { getCourseById } from "@/data/courses";
+import { useCourse } from "@/data/courseApi";
 import { getCourseExtras } from "@/data/courseExtras";
 import { Card, SectionHeading, scrollToSection } from "@/components/course-details/shared";
 import CourseHero from "@/components/course-details/CourseHero";
@@ -523,7 +523,9 @@ const CourseDetailsSkeleton = () => (
 
 export default function CourseDetails() {
   const { id } = useParams();
-  const course = id ? getCourseById(id) : null;
+  // Live data from the Admin Panel decides the status; inactive courses are not shown.
+  const found = useCourse(id);
+  const course = found && found.status !== "inactive" ? found : null;
 
   const [activeModule, setActiveModule] = useState<number>(0);
   const [expandedFaq, setExpandedFaq] = useState<number | null>(null);
@@ -591,6 +593,9 @@ export default function CourseDetails() {
   const level = LEVEL_STYLES[course.level] ?? { dot: "bg-blue-500", text: "text-blue-700", bg: "bg-blue-50" };
   const selectedBatchDetails = batchOptions.find((b) => b.id === selectedBatch) || null;
   const extras = getCourseExtras(course.id);
+  const comingSoon = course.status === "coming_soon";
+  // Coming-soon courses take enquiries instead of enrollments.
+  const enrollHref = comingSoon ? "/contact" : `/enroll/${course.id}`;
 
   const tabs = [
     { id: "overview", label: "Overview" },
@@ -648,6 +653,18 @@ export default function CourseDetails() {
           <span>/</span>
           <span className="truncate text-slate-500">{course.title}</span>
         </motion.div>
+
+        {comingSoon && (
+          <div className="mb-6 flex flex-col gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-amber-900 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm">
+              <span className="mr-2 rounded-full bg-amber-400 px-2.5 py-0.5 text-xs font-bold text-amber-950">Coming Soon</span>
+              Enrollment for this course is not open yet. Send us an enquiry and we'll let you know when it opens.
+            </p>
+            <Link to="/contact" className="shrink-0 rounded-xl bg-amber-500 px-4 py-2 text-center text-sm font-semibold text-white hover:bg-amber-600">
+              Notify Me
+            </Link>
+          </div>
+        )}
 
         <div className="lg:flex lg:items-start lg:gap-8 xl:gap-10">
           {/* ===================== Main Content ===================== */}
@@ -924,11 +941,11 @@ export default function CourseDetails() {
                   Talk to our counselors, pick your batch, and take the first step toward your new career.
                 </p>
                 <Link
-                  to={`/enroll/${course.id}`}
+                  to={enrollHref}
                   className="mx-auto mt-6 inline-flex items-center gap-2 rounded-2xl bg-white px-8 py-3.5 text-sm font-semibold text-indigo-700 shadow-lg transition-transform hover:scale-[1.02] active:scale-[0.98]"
                 >
                   <SparklesIcon className="h-5 w-5" aria-hidden="true" />
-                  Enquire Now
+                  {comingSoon ? "Notify Me" : "Enquire Now"}
                 </Link>
               </div>
             </motion.div>
@@ -984,9 +1001,9 @@ export default function CourseDetails() {
                   )}
                 </AnimatePresence>
 
-                <PrimaryButton href={`/enroll/${course.id}`} className="mt-5">
+                <PrimaryButton href={enrollHref} className="mt-5">
                   {/* <SparklesIcon className="h-5 w-5" aria-hidden="true" /> */}
-                  Enquire Now
+                  {comingSoon ? "Notify Me" : "Enquire Now"}
                 </PrimaryButton>
 
                 <div className="mt-6 space-y-3 border-t border-indigo-100 pt-5 text-sm">
@@ -1030,9 +1047,9 @@ export default function CourseDetails() {
           animate={{ y: 0, opacity: 1 }}
           className="fixed bottom-6 left-4 right-4 z-50 sm:hidden"
         >
-          <PrimaryButton href={`/enroll/${course.id}`}>
+          <PrimaryButton href={enrollHref}>
             {/* <SparklesIcon className="h-5 w-5" aria-hidden="true" /> */}
-            Enquire Now
+            {comingSoon ? "Notify Me" : "Enquire Now"}
           </PrimaryButton>
         </motion.div>
       </section>

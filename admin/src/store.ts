@@ -155,6 +155,21 @@ export const evaluateSubmission = async (id: string, body: { marks: number; feed
   needApi();
   return call(`assignment_submissions/${encodeURIComponent(id)}/evaluate`, { method: "POST", body: JSON.stringify(body) });
 };
+// Task-based courses (daily tasks, weekly assignments, projects)
+export type TaskReviewAction = "start_review" | "approve" | "request_changes";
+export const listTaskSubmissions = async (q: { course_id?: string; status?: string; studentId?: string }): Promise<Row[]> => {
+  needApi();
+  const params = Object.fromEntries(Object.entries(q).filter(([, v]) => v)) as Record<string, string>;
+  return call(`admin/task-submissions?${new URLSearchParams(params)}`);
+};
+export const reviewTaskSubmission = async (id: string, body: { action: TaskReviewAction; feedback?: string }): Promise<Row> => {
+  needApi();
+  return call(`admin/task-submissions/${encodeURIComponent(id)}/review`, { method: "POST", body: JSON.stringify(body) });
+};
+export const getTaskProgress = async (courseId: string): Promise<{ total_tasks: number; students: Row[] }> => {
+  needApi();
+  return call(`admin/task-progress?course_id=${encodeURIComponent(courseId)}`);
+};
 export const approveCertificate = async (id: string) => {
   needApi();
   return call(`certificates/${encodeURIComponent(id)}/approve`, { method: "POST" });

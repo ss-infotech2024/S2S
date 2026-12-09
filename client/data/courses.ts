@@ -24,9 +24,61 @@ export interface Course {
   demoVideo?: string;
   color?: string;
   bgColor?: string;
+  /** "coming_soon" shows the course but closes enrollment; "inactive" hides it. Missing = available. */
+  status?: CourseStatus;
 }
 
+export type CourseStatus = "available" | "coming_soon" | "inactive";
+
+export const courseStatus = (course: Pick<Course, "status"> | null | undefined): CourseStatus =>
+  course?.status === "coming_soon" || course?.status === "inactive" ? course.status : "available";
+
 export const courses: Course[] = [
+  {
+    id: "fullstack-mern",
+    title: "Full Stack Web Development (MERN Stack)",
+    short: "HTML, CSS, JavaScript, React, Node.js, Express & MongoDB — learn by building",
+    description:
+      "An 8-week, task-based program that takes you from your first web page to a deployed MERN application. Every day has a practical task, every week ends with an assignment, and you build three major projects and a final capstone that are reviewed by our trainers.",
+    duration: "8 Weeks",
+    fees: "",
+    level: "Beginner",
+    category: "Fullstack",
+    status: "available",
+    syllabus: [
+      "Week 1: HTML and CSS Fundamentals",
+      "Week 2: Advanced CSS and JavaScript Basics",
+      "Week 3: Advanced JavaScript",
+      "Week 4: React.js",
+      "Week 5: Advanced React and API Integration",
+      "Week 6: Node.js and Express.js",
+      "Week 7: MongoDB and MERN Integration",
+      "Week 8: Advanced Development, Deployment and Final Project",
+    ],
+    modules: [
+      { title: "Front-end foundations", topics: ["HTML & semantic markup", "CSS, Flexbox & Grid", "Responsive design", "JavaScript fundamentals & the DOM"] },
+      { title: "Modern JavaScript & React", topics: ["ES6+, async/await & Fetch", "React components, state & hooks", "React Router & Context", "API integration"] },
+      { title: "Back end with Node.js", topics: ["Node.js & npm", "Express routing & middleware", "REST API design", "Authentication with JWT"] },
+      { title: "MongoDB, MERN & deployment", topics: ["MongoDB & Mongoose", "Connecting React to Express", "Security & testing", "Deploying a MERN app"] },
+    ],
+    projects: [
+      "Responsive portfolio website",
+      "React dashboard with API integration",
+      "MERN application with authentication",
+      "Final capstone MERN project",
+    ],
+    outcomes: [
+      "Build responsive websites with HTML, CSS and JavaScript",
+      "Create React applications that work with real APIs",
+      "Build secure REST APIs with Node.js, Express and MongoDB",
+      "Deploy a complete MERN application and present it professionally",
+    ],
+    prerequisites: ["Basic computer skills", "No prior coding experience required"],
+    schedule: "Weekday / Weekend batches available",
+    certificate: "Certificate of Completion: Full Stack Web Development (MERN Stack)",
+    color: "from-violet-500 to-fuchsia-600",
+    bgColor: "from-violet-500/10 to-fuchsia-600/10",
+  },
   {
     id: "fullstack-java",
     title: "Full-Stack Java Developer",
@@ -112,6 +164,7 @@ export const courses: Course[] = [
   },
   {
     id: "cyber-security",
+    status: "coming_soon",
     title: "Cyber Security",
     short: "Cutting-edge Cybersecurity Training",
     description:
@@ -332,6 +385,7 @@ export const courses: Course[] = [
   },
   {
     id: "data-analytics",
+    status: "coming_soon",
     title: "Data Analytics",
     short: "Master Data-Driven Analysis",
     description:
@@ -372,6 +426,32 @@ export const courses: Course[] = [
     demoVideo: "../../videos/DAPreview.mp4",
     color: "from-orange-500 to-orange-700",
     bgColor: "from-orange-500/10 to-orange-700/10",
+  },
+  {
+    id: "ai-machine-learning",
+    title: "AI & Machine Learning",
+    short: "Machine learning foundations and practical AI applications",
+    description: "Our AI & Machine Learning program is being prepared. Enquire to be notified when enrollment opens.",
+    duration: "",
+    fees: "",
+    level: "Intermediate",
+    category: "Artificial Intelligence",
+    status: "coming_soon",
+    syllabus: [],
+    outcomes: [],
+  },
+  {
+    id: "ui-ux-design",
+    title: "UI/UX Design",
+    short: "User research, wireframing, prototyping and visual design",
+    description: "Our UI/UX Design program is being prepared. Enquire to be notified when enrollment opens.",
+    duration: "",
+    fees: "",
+    level: "Beginner",
+    category: "Design",
+    status: "coming_soon",
+    syllabus: [],
+    outcomes: [],
   },
 ];
 

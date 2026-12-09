@@ -11,6 +11,7 @@ import {
   createLms, LMS_TABLES, UPLOAD_MAX_BYTES,
   normalizeCurriculum, normalizeCompletion, publishedCurriculum
 } from "./lms.js";
+import { createTasks, TASK_TABLES, courseFlags, normalizeCourseFlags, normalizeTask } from "./tasks.js";
 
 const SESSION_COOKIE = "s2s_student_session";
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
@@ -103,12 +104,13 @@ const TABLES = [
   "placement_companies", "placement_stats", "jobs", "testimonials",
   "enrollments", "enquiries", "corp_enquiries", "overseas_enquiries",
   "banners", "site_content",
-  ...LMS_TABLES
+  ...LMS_TABLES,
+  ...TASK_TABLES
 ];
 
 // LMS records that only change through their dedicated, validated endpoints.
-const NO_GENERIC_WRITE = new Set(["assignment_submissions", "lesson_progress", "certificates", "files"]);
-const NO_GENERIC_DELETE = new Set(["lesson_progress", "files"]);
+const NO_GENERIC_WRITE = new Set(["assignment_submissions", "lesson_progress", "certificates", "files", "task_submissions", "lms_migrations"]);
+const NO_GENERIC_DELETE = new Set(["lesson_progress", "files", "task_submissions", "lms_migrations"]);
 
 const PUBLIC_WRITE = new Set([
   "enrollments", "enquiries", "corp_enquiries",
@@ -185,7 +187,8 @@ const isAdmin = req => {
 const visibleTo = (admin, table, row) =>
   admin || (
     row.published !== false &&
-    (table !== "testimonials" || row.status === "approved")
+    (table !== "testimonials" || row.status === "approved") &&
+    (table !== "courses" || courseFlags(row).status !== "inactive")
   );
 
 const clean = doc => {
@@ -234,7 +237,8 @@ const courseCard = course => ({
   image: course.image ?? "",
   category: course.category ?? "",
   level: course.level ?? "",
-  duration: course.duration ?? ""
+  duration: course.duration ?? "",
+  ...courseFlags(course)
 });
 
 function createStudentId() {
@@ -459,6 +463,11 @@ async function start() {
   });
   await lms.setup();
 
+  const tasks = createTasks({
+    collections, send, readBody, isObject, isAdmin, getSessionStudent, assignedCourseIds
+  });
+  await tasks.setup();
+
   // Seed each collection only when it is empty.
   const seed = JSON.parse(fs.readFileSync(SEED, "utf8"));
   for (const table of TABLES) {
@@ -474,11 +483,20 @@ async function start() {
     }
   }
 
+  // One-time creation of the Full Stack (MERN) course, its task curriculum and "Coming Soon" courses.
+  await tasks.migrate();
+
   // Shape-checks course content and assignments written through the generic admin routes.
   async function prepareLmsRow(table, row) {
     if (table === "courses") {
       if ("curriculum" in row) row.curriculum = normalizeCurriculum(row.curriculum);
       if ("completion" in row) row.completion = normalizeCompletion(row.completion);
+      normalizeCourseFlags(row);
+    }
+    if (table === "course_tasks") {
+      if (!(await collections.courses.findOne({ id: row.course_id }))) return "Choose a valid course";
+      const invalid = normalizeTask(row);
+      if (invalid) return invalid;
     }
     if (table === "assignments") {
       row.title = tidy(row.title).slice(0, 200);
@@ -504,6 +522,11 @@ async function start() {
       const certs = await collections.certificates.countDocuments({ course_id: id });
       if (certs) return "Certificates have been issued for this course, so it cannot be deleted. Unpublish it instead.";
       await collections.assignments.deleteMany({ course_id: id });
+      await collections.course_tasks.deleteMany({ course_id: id });
+    }
+    if (table === "course_tasks") {
+      const subs = await collections.task_submissions.countDocuments({ task_id: id });
+      if (subs) return `This task has ${subs} student submission(s). Unpublish it instead of deleting.`;
     }
     if (table === "assignments") {
       const subs = await collections.assignment_submissions.countDocuments({ assignment_id: id });
@@ -544,6 +567,7 @@ async function start() {
     }
 
     try {
+      if (await tasks.handle(req, res, parts)) return;
       if (await lms.handle(req, res, parts)) return;
     } catch (error) {
       console.error("LMS API error:", error);
@@ -1005,7 +1029,13 @@ return send(
           const cards = [];
           for (const course of courseIds.map(value => byId.get(value)).filter(Boolean)) {
             const status = await lms.completionStatus(course, student.studentId);
-            cards.push({ ...courseCard(course), progress: status.progress, totalLessons: status.totalLessons });
+            cards.push({
+              ...courseCard(course),
+              progress: status.progress,
+              totalLessons: status.totalLessons,
+              totalTasks: status.totalTasks,
+              approvedTasks: status.approvedTasks
+            });
           }
 
           return send(res, 200, { courses: cards });
@@ -1144,11 +1174,16 @@ return send(
           return send(res, 400, { error: `Unknown course ID(s): ${unknown.join(", ")}` });
         }
 
+        const today = new Date().toISOString().slice(0, 10);
+        const startDates = { ...(student.courseStartDates ?? {}) };
+        for (const courseId of courseIds) startDates[courseId] ??= today;
+
         await collections.students.updateOne(
           { id: student.id },
           {
             $set: {
               assignedCourseIds: courseIds,
+              courseStartDates: startDates,
               courses_updated_at: new Date().toISOString()
             }
           }
@@ -1284,11 +1319,11 @@ return send(
           published: { $ne: false }
         });
 
-        if (!course) {
-          return send(res, 400, {
-            error: "This course is not open for enrollment.",
-            fields: { courseId: "This course is not open for enrollment." }
-          });
+        if (!course || courseFlags(course).status !== "available") {
+          const message = course && courseFlags(course).status === "coming_soon"
+            ? "This course is coming soon. Enrollment is not open yet."
+            : "This course is not open for enrollment.";
+          return send(res, 400, { error: message, fields: { courseId: message } });
         }
 
         const respond = (code, enrollment, trackingToken, hrNotified) =>

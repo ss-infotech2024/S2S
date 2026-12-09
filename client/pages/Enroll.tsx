@@ -17,7 +17,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { getCourseById } from "@/data/courses";
+import { useCourse } from "@/data/courseApi";
 import { API } from "@/lib/studentApi";
 import { cn } from "@/lib/utils";
 
@@ -93,7 +93,7 @@ function rememberEnrollment(saved: Saved) {
 
 export default function Enroll() {
   const { id = "" } = useParams();
-  const course = getCourseById(id);
+  const course = useCourse(id);
   const navigate = useNavigate();
   const submissionId = React.useRef(crypto.randomUUID());
   const [serverError, setServerError] = React.useState("");
@@ -135,6 +135,27 @@ export default function Enroll() {
     reset();
     submissionId.current = crypto.randomUUID();
   };
+
+  if (course && course.status !== "available") {
+    const soon = course.status === "coming_soon";
+    return (
+      <Layout>
+        <section className="container py-14 text-center">
+          {soon && <span className="rounded-full bg-amber-400 px-3 py-1 text-xs font-bold text-amber-950">Coming Soon</span>}
+          <h1 className="mt-4 text-2xl font-bold">{soon ? `${course.title} is coming soon` : "This course is not open for enrollment"}</h1>
+          <p className="mx-auto mt-2 max-w-md text-slate-600">
+            {soon
+              ? "Enrollment is not open yet. Send us an enquiry and we'll let you know as soon as it opens."
+              : "Please choose another course or contact us for help."}
+          </p>
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            <Button asChild><Link to="/contact">{soon ? "Notify me" : "Contact us"}</Link></Button>
+            <Button asChild variant="outline"><Link to="/courses">Browse courses</Link></Button>
+          </div>
+        </section>
+      </Layout>
+    );
+  }
 
   if (!course) {
     return (

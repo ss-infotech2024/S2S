@@ -143,10 +143,14 @@ export default function StudentDashboard() {
                             {summary && (
                               <p className="mt-2 line-clamp-3 text-sm text-slate-600">{summary}</p>
                             )}
-                            {course.totalLessons ? (
+                            {course.totalLessons || course.totalTasks ? (
                               <div className="mt-4">
                                 <div className="mb-1 flex justify-between text-xs text-slate-500">
-                                  <span>{course.progress ? "In progress" : "Not started"}</span>
+                                  <span>
+                                    {course.tasks_enabled
+                                      ? `${course.approvedTasks ?? 0}/${course.totalTasks ?? 0} tasks approved`
+                                      : course.progress ? "In progress" : "Not started"}
+                                  </span>
                                   <span className="font-semibold text-primary">{course.progress ?? 0}%</span>
                                 </div>
                                 <div className="h-1.5 overflow-hidden rounded-full bg-violet-100">

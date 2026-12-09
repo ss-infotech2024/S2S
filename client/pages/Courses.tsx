@@ -2,7 +2,7 @@ import Layout from "@/components/site/Layout";
 import CourseCard from "@/components/site/CourseCard";
 import { motion } from "framer-motion";
 import { useMemo, useState } from "react";
-import { courses } from "@/data/courses";
+import { useCourses } from "@/data/courseApi";
 import { SparklesIcon, MagnifyingGlassIcon, XMarkIcon } from "@heroicons/react/24/outline";
 
 // Design System (kept consistent with CourseDetails)
@@ -38,9 +38,10 @@ export default function Courses() {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<string>("");
   const [level, setLevel] = useState<string>("");
+  const courses = useCourses();
 
-  const categories = useMemo(() => Array.from(new Set(courses.map((c) => c.category))), []);
-  const levels = useMemo(() => Array.from(new Set(courses.map((c) => c.level))), []);
+  const categories = useMemo(() => Array.from(new Set(courses.map((c) => c.category))), [courses]);
+  const levels = useMemo(() => Array.from(new Set(courses.map((c) => c.level))), [courses]);
 
   const filtered = useMemo(() => {
     return courses.filter((c) => {
@@ -56,7 +57,7 @@ export default function Courses() {
       }
       return true;
     });
-  }, [query, category, level]);
+  }, [query, category, level, courses]);
 
   const clearFilters = () => {
     setQuery("");

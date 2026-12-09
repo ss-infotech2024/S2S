@@ -1,5 +1,6 @@
 // Courses — card view with image preview, publish/unpublish, syllabus and linked batch / student counts.
 import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { listRows, saveRow, deleteRow, download, usageOf, describeUsage, cascadeRename, uniqueClash, Row } from "./store";
 import { resources } from "./resources";
 import { Form } from "./ResourcePage";
@@ -8,6 +9,9 @@ import CourseContent from "./CourseContent";
 const cfg = resources.courses;
 const initials = (t: string) => t.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join("") || "?";
 const HUES = [212, 262, 190, 330, 150, 24];
+const STATUS_LABEL: Record<string, string> = { available: "Available", coming_soon: "Coming Soon", inactive: "Inactive" };
+// Courses saved before statuses and learning switches existed keep their old behaviour.
+const withDefaults = (r: Row): Row => ({ status: "available", tasks_enabled: false, lectures_enabled: true, ...r });
 const hue = (t: string) => HUES[[...t].reduce((a, c) => a + c.charCodeAt(0), 0) % HUES.length];
 
 export default function Courses() {
@@ -21,6 +25,7 @@ export default function Courses() {
   const [editing, setEditing] = useState<Row | null>(null);
   const [content, setContent] = useState<Row | null>(null);
   const [toast, setToast] = useState("");
+  const navigate = useNavigate();
   const say = (m: string) => { setToast(m); setTimeout(() => setToast(""), m.length > 60 ? 6000 : 2500); };
 
   const load = async () => {
@@ -112,6 +117,11 @@ export default function Courses() {
               </div>
               <div className="cm-body">
                 <h3 title={r.title}>{r.title}</h3>
+                <p className="cm-badges">
+                  <span className={`tag cs-${r.status ?? "available"}`}>{STATUS_LABEL[r.status ?? "available"] ?? r.status}</span>
+                  {r.tasks_enabled && <span className="tag">Tasks</span>}
+                  {r.lectures_enabled === false && <span className="tag">No lectures</span>}
+                </p>
                 <p className="cm-meta">{[r.category, r.level].filter(Boolean).join(" · ")}</p>
                 <p className="cm-short">{r.short || <span className="crm-none">No short description</span>}</p>
                 <div className="cm-facts">
@@ -128,7 +138,8 @@ export default function Courses() {
                 </details>
               </div>
               <div className="cm-act">
-                <button onClick={() => setEditing(r)}>Edit</button>
+                <button onClick={() => setEditing(withDefaults(r))}>Edit</button>
+                {r.tasks_enabled && <button onClick={() => navigate(`/course-tasks?course=${encodeURIComponent(r.id)}`)}>Tasks</button>}
                 <button onClick={() => setContent(r)} title="Modules, lessons, resources and certificate rules">Content ({(r.curriculum ?? []).reduce((n: number, m: Row) => n + (m.lessons?.length ?? 0), 0)})</button>
                 <button className="danger" onClick={() => remove(r)}>Delete</button>
               </div>

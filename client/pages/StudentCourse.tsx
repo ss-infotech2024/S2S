@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft, Award, CalendarDays, CheckCircle2, Circle, ClipboardList, Download,
-  ExternalLink, FileText, Loader2, PlayCircle, Video,
+  ExternalLink, FileText, Flag, FolderGit2, LayoutDashboard, ListChecks, Loader2, PlayCircle, Video,
 } from "lucide-react";
+import TaskWorkspace, { type TaskTab } from "@/components/lms/TaskWorkspace";
 import { toast } from "sonner";
 import Layout from "@/components/site/Layout";
 import { Button } from "@/components/ui/button";
@@ -19,7 +20,8 @@ const dateText = (value: string) =>
     day: "numeric", month: "short", year: "numeric",
   });
 
-type Tab = "learn" | "assignments" | "certificate" | "about";
+type Tab = "learn" | "assignments" | "certificate" | "about" | TaskTab;
+const TASK_TABS: readonly string[] = ["overview", "daily", "weekly", "projects", "final"];
 
 /** YouTube / Vimeo links become embeds, direct video files play inline, anything else opens in a new tab. */
 function VideoPlayer({ url, title }: { url: string; title: string }) {
@@ -61,7 +63,10 @@ export default function StudentCourse() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
-  const tab = (params.get("tab") as Tab) || "learn";
+  // Task-based courses (e.g. Full Stack MERN) use daily tasks and projects instead of lessons.
+  const taskMode = course?.tasks_enabled === true;
+  const showLessons = course?.lectures_enabled !== false;
+  const tab = (params.get("tab") as Tab) || (taskMode ? "overview" : "learn");
   const setTab = (next: Tab) => setParams((p) => { p.set("tab", next); return p; }, { replace: true });
 
   const handleError = useCallback((e: unknown, fallback: string) => {
@@ -159,19 +164,32 @@ export default function StudentCourse() {
                     </div>
                     <ProgressBar value={completion.progress} />
                     <p className="mt-1 text-xs text-slate-500">
-                      {completion.completedLessonIds.length} of {completion.totalLessons} lessons completed
+                      {taskMode
+                        ? `${completion.approvedTasks ?? 0} of ${completion.totalTasks ?? 0} tasks approved by your trainer`
+                        : `${completion.completedLessonIds.length} of ${completion.totalLessons} lessons completed`}
                     </p>
                   </div>
                 </div>
               </header>
 
               <nav className="mt-6 flex gap-1 overflow-x-auto rounded-xl bg-white p-1 shadow-sm" role="tablist" aria-label="Course sections">
-                {([
-                  ["learn", "Lessons", PlayCircle],
-                  ["assignments", "Assignments", ClipboardList],
-                  ["certificate", "Certificate", Award],
-                  ["about", "About", FileText],
-                ] as const).map(([key, label, Icon]) => (
+                {(taskMode
+                  ? ([
+                      ["overview", "Overview", LayoutDashboard],
+                      ["daily", "Daily Tasks", ListChecks],
+                      ["weekly", "Weekly Assignments", ClipboardList],
+                      ["projects", "Major Projects", FolderGit2],
+                      ["final", "Final Project", Flag],
+                      ["certificate", "Certificate", Award],
+                      ["about", "About", FileText],
+                    ] as const)
+                  : ([
+                      ...(showLessons ? ([["learn", "Lessons", PlayCircle]] as const) : []),
+                      ["assignments", "Assignments", ClipboardList],
+                      ["certificate", "Certificate", Award],
+                      ["about", "About", FileText],
+                    ] as const)
+                ).map(([key, label, Icon]) => (
                   <button
                     key={key}
                     role="tab"
@@ -188,7 +206,11 @@ export default function StudentCourse() {
               </nav>
 
               <div className="mt-6">
-                {tab === "learn" && (
+                {taskMode && TASK_TABS.includes(tab) && (
+                  <TaskWorkspace courseId={courseId} tab={tab as TaskTab} onTab={setTab} onAuthError={onAuthError} />
+                )}
+
+                {!taskMode && showLessons && tab === "learn" && (
                   lessons.length === 0 ? (
                     <div className="rounded-xl border border-slate-200 bg-white p-6 text-center">
                       <PlayCircle className="mx-auto h-8 w-8 text-slate-400" />
@@ -277,7 +299,7 @@ export default function StudentCourse() {
                   )
                 )}
 
-                {tab === "assignments" && <AssignmentsPanel courseId={courseId} onAuthError={onAuthError} onChange={setCompletion} />}
+                {!taskMode && tab === "assignments" && <AssignmentsPanel courseId={courseId} onAuthError={onAuthError} onChange={setCompletion} />}
 
                 {tab === "certificate" && (
                   <CertificatePanel courseId={courseId} initial={course.certificate} completion={completion} onAuthError={onAuthError} />

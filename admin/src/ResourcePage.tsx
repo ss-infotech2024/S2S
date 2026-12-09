@@ -485,7 +485,7 @@ export function Form({ cfg, row, onSave, onClose }: { cfg: Resource; row: Row; o
               </select>
             ) : f.type === "select" ? (
               <select value={v[f.key] ?? ""} onChange={(e) => set(f.key, e.target.value)}>
-                {f.options!.map((o) => <option key={o}>{o}</option>)}
+                {f.options!.map((o) => <option key={o} value={o}>{f.optionLabels?.[o] ?? o}</option>)}
               </select>
             ) : f.type === "bool" ? (
               <input type="checkbox" checked={!!v[f.key]} onChange={(e) => set(f.key, e.target.checked)} />

@@ -1,7 +1,7 @@
 // One entry per admin screen. Add a table + an entry here to get a new screen.
 export type FieldType = "text" | "textarea" | "select" | "bool" | "lines" | "email" | "phone" | "day" | "created" | "ref" | "number" | "image";
 export type Field = {
-  key: string; label: string; type?: FieldType; options?: string[];
+  key: string; label: string; type?: FieldType; options?: string[]; optionLabels?: Record<string, string>;
   list?: boolean; required?: boolean; readonly?: boolean; maxWidth?: number; hint?: string; multi?: boolean; refTable?: string; refKey?: string;
 };
 export type Resource = {
@@ -27,6 +27,8 @@ export const nav: { to: string; label: string; keys?: string[] }[] = [
   { to: "students", label: "Students / Users", keys: ["students"] },
   { to: "student-accounts", label: "Student Accounts" },
   { to: "assignments", label: "Assignments" },
+  { to: "course-tasks", label: "Course Tasks" },
+  { to: "task-reviews", label: "Task Reviews" },
   { to: "certificates", label: "Certificates" },
   { to: "enquiries", label: "Contact Enquiries", keys: ["enquiries"] },
   { to: "settings", label: "Settings" },
@@ -57,9 +59,17 @@ const shared: Field[] = [
 export const resources: Record<string, Resource> = {
   courses: {
     label: "Courses", one: "course", table: "courses", titleKey: "title",
-    defaults: () => ({ level: "Beginner", published: true }),
+    defaults: () => ({ level: "Beginner", published: true, status: "available", tasks_enabled: false, lectures_enabled: true }),
     fields: [
       { key: "title", label: "Course title", list: true, required: true },
+      {
+        key: "status", label: "Course status", type: "select", list: true,
+        options: ["available", "coming_soon", "inactive"],
+        optionLabels: { available: "Available", coming_soon: "Coming Soon", inactive: "Inactive" },
+        hint: "Coming Soon shows the course on the website but closes enrollment. Inactive hides it from the website.",
+      },
+      { key: "tasks_enabled", label: "Task-based learning (daily tasks, assignments and projects)", type: "bool", hint: "Manage the tasks from Course Tasks." },
+      { key: "lectures_enabled", label: "Lectures / video lessons", type: "bool", hint: "Turn on when lecture content is ready to show to students." },
       { key: "image", label: "Course image", type: "image", list: true },
       { key: "slug", label: "URL slug", hint: "Leave blank to generate from the title" },
       { key: "category", label: "Category", list: true, required: true },
