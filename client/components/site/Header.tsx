@@ -258,9 +258,9 @@ export default function Header() {
           <Link to="/student-dashboard#my-courses" onClick={() => { setProfileOpen(false); setOpen(false); }} className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-violet-50 hover:text-violet-800">
             <BookOpen className="h-4 w-4" /> My Courses
           </Link>
-          <Link to="/my-enrollments" onClick={() => { setProfileOpen(false); setOpen(false); }} className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-violet-50 hover:text-violet-800">
+          {/* <Link to="/my-enrollments" onClick={() => { setProfileOpen(false); setOpen(false); }} className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-violet-50 hover:text-violet-800">
             <ClipboardList className="h-4 w-4" /> My Enrollments
-          </Link>
+          </Link> */}
           <button type="button" onClick={() => void handleLogout()} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-red-600 hover:bg-red-50">
             <LogOut className="h-4 w-4" /> Logout
           </button>
