@@ -22,7 +22,7 @@ const primaryItems: NavItem[] = [
 
 const secondaryItems: NavItem[] = [
   { to: "/placements", label: "Placements" },
-  { to: "/my-enrollments", label: "My Enrollments" },
+  // { to: "/my-enrollments", label: "My Enrollments" },
   { to: "/blog", label: "Blog" },
   { to: "/about", label: "About" },
   { to: "/contact", label: "Contact" },
