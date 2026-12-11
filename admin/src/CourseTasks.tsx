@@ -1,7 +1,7 @@
 // Course Tasks — weeks, daily tasks, weekly assignments, major projects and the final project for task-based courses.
-import { useEffect, useMemo, useState, FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
-import { listRows, saveRow, deleteRow, listTaskSubmissions, Row } from "./store";
+import { listRows, saveRow, deleteRow, getRow, listCourseTasks, listTaskSubmissions, Row } from "./store";
 
 const TYPES = [
   { key: "daily", label: "Daily task" },
@@ -72,27 +72,47 @@ export default function CourseTasks() {
   const [weeksOpen, setWeeksOpen] = useState(false);
   const [toast, setToast] = useState("");
   const say = (m: string, ms = 3500) => { setToast(m); setTimeout(() => setToast(""), ms); };
+  // The task list takes a moment to load; if the admin has already moved to another page,
+  // don't write ?course=… into the URL (that would navigate them back here).
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   const courseId = params.get("course") ?? "";
   const course = courses.find((c) => c.id === courseId);
 
   const load = async () => {
     try {
-      const [c, t] = await Promise.all([listRows("courses"), listRows("course_tasks")]);
-      setCourses(c); setTasks(t);
+      const c = await listRows("courses");
+      if (!mounted.current) return;
+      setCourses(c);
       // Default to the first task-enabled course.
       if (!params.get("course")) {
         const first = c.find((x) => x.tasks_enabled) ?? c[0];
         if (first) setParams({ course: first.id }, { replace: true });
+        else setLoading(false);
       }
-    } catch (e) { say(`Could not load: ${e instanceof Error ? e.message : "server unreachable"}`, 6000); }
-    setLoading(false);
+    } catch (e) { say(`Could not load: ${e instanceof Error ? e.message : "server unreachable"}`, 6000); setLoading(false); }
+  };
+  // Only the selected course's tasks, without their long explanations (loaded when a task is opened).
+  const loadTasks = async (cid: string) => {
+    try {
+      const t = await listCourseTasks(cid);
+      if (mounted.current) setTasks(t);
+    } catch (e) { say(`Could not load tasks: ${e instanceof Error ? e.message : "server unreachable"}`, 6000); }
+    if (mounted.current) setLoading(false);
   };
   useEffect(() => { document.title = "Course Tasks · Skill Training Center Admin"; load(); }, []);
   useEffect(() => {
     if (!courseId) return;
-    listTaskSubmissions({ course_id: courseId }).then(setSubs).catch(() => setSubs([]));
+    setLoading(true);
+    loadTasks(courseId);
+    listTaskSubmissions({ course_id: courseId }).then((s) => mounted.current && setSubs(s)).catch(() => setSubs([]));
   }, [courseId]);
+  const openEditor = async (r: Row) => {
+    const full = await getRow("course_tasks", r.id);
+    if (!full) return say("Could not open this task. Refresh and try again.", 6000);
+    setEditing(full);
+  };
 
   const courseTasks = useMemo(() => tasks.filter((t) => t.course_id === courseId), [tasks, courseId]);
   const weeks = useMemo(() => {
@@ -112,12 +132,12 @@ export default function CourseTasks() {
 
   const save = async (v: Row) => {
     try { await saveRow("course_tasks", v); } catch (e) { return say(`Could not save: ${e instanceof Error ? e.message : "server unreachable"}`, 6000); }
-    setEditing(null); say(v.id ? "Task saved" : "Task added"); load();
+    setEditing(null); say(v.id ? "Task saved" : "Task added"); loadTasks(courseId);
   };
   const remove = async (r: Row) => {
     if (!confirm(`Delete "${r.title}"? This can't be undone.`)) return;
     try { await deleteRow("course_tasks", r.id); } catch (e) { return say(e instanceof Error ? e.message : "Could not delete", 6000); }
-    say("Task deleted"); load();
+    say("Task deleted"); loadTasks(courseId);
   };
   const enableTasks = async () => {
     if (!course) return;
@@ -128,7 +148,7 @@ export default function CourseTasks() {
   return (
     <>
       <header className="bar">
-        <h2>Course Tasks <small>{courseTasks.length}{course?.duration ? ` · ${course.duration}` : ""}{weeks.length ? ` · ${weeks.length} weeks` : ""}</small></h2>
+        <h2>Course Tasks <small>{loading ? "Loading…" : <>{courseTasks.length}{course?.duration ? ` · ${course.duration}` : ""}{weeks.length ? ` · ${weeks.length} weeks` : ""}</>}</small></h2>
         <select value={courseId} onChange={(e) => { setParams({ course: e.target.value }); setWeek(""); }} aria-label="Course">
           {courses.map((c) => <option key={c.id} value={c.id}>{c.title}{c.tasks_enabled ? "" : " (tasks off)"}</option>)}
         </select>
@@ -170,7 +190,7 @@ export default function CourseTasks() {
             {list.map((r) => (
               <tr key={r.id} className={r.published === false ? "muted" : ""}>
                 <td>{r.type === "daily" ? `W${r.week} · Day ${r.day} · ${weekdayOf(r.day)}` : `Week ${r.week}`}</td>
-                <td><button className="linkish" onClick={() => setEditing(r)}>{r.title}</button><div className="crm-none">{r.topic}</div></td>
+                <td><button className="linkish" onClick={() => openEditor(r)}>{r.title}</button><div className="crm-none">{r.topic}</div></td>
                 <td>{typeLabel(r.type)}</td>
                 <td>{r.difficulty}</td>
                 <td>{r.due_date ? `${r.due_date} (fixed)` : `Working day ${r.due_day} · ${weekdayOf(r.due_day)}`}</td>
@@ -181,7 +201,7 @@ export default function CourseTasks() {
                   {r.plan_8_week && <span className="tag" title="Part of the original 8-week plan (counts for students kept on that plan)" style={{ marginLeft: 4 }}>8-week</span>}
                 </td>
                 <td className="act">
-                  <button onClick={() => setEditing(r)}>Edit</button>
+                  <button onClick={() => openEditor(r)}>Edit</button>
                   <button onClick={() => save({ ...r, published: r.published === false })}>{r.published === false ? "Publish" : "Unpublish"}</button>
                   <button className="danger" onClick={() => remove(r)}>Delete</button>
                 </td>

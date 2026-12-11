@@ -5,6 +5,7 @@ import {
   ExternalLink, FileText, Flag, FolderGit2, LayoutDashboard, ListChecks, Loader2, PlayCircle, Trophy, Users, Video,
 } from "lucide-react";
 import TaskWorkspace, { type TaskTab } from "@/components/lms/TaskWorkspace";
+import LearningPanel from "@/components/lms/LearningPanel";
 import { toast } from "sonner";
 import Layout from "@/components/site/Layout";
 import { Button } from "@/components/ui/button";
@@ -20,7 +21,7 @@ const dateText = (value: string) =>
     day: "numeric", month: "short", year: "numeric",
   });
 
-type Tab = "learn" | "assignments" | "certificate" | "about" | TaskTab;
+type Tab = "learn" | "videos" | "assignments" | "certificate" | "about" | TaskTab;
 const TASK_TABS: readonly string[] = ["overview", "daily", "weekly", "projects", "final", "reviews", "points"];
 
 /** YouTube / Vimeo links become embeds, direct video files play inline, anything else opens in a new tab. */
@@ -128,6 +129,8 @@ export default function StudentCourse() {
     }
   };
 
+  // Learning videos / MCQs tab, when the course has any.
+  const hasLearning = !!completion?.learning;
   const catalogue = course ? getCourseById(course.slug) : undefined;
   const image = course?.image || catalogue?.image;
 
@@ -176,6 +179,7 @@ export default function StudentCourse() {
                 {(taskMode
                   ? ([
                       ["overview", "Overview", LayoutDashboard],
+                      ...(hasLearning ? ([["videos", "Videos & MCQs", Video]] as const) : []),
                       ["daily", "Daily Tasks", ListChecks],
                       ["weekly", "Weekly Assignments", ClipboardList],
                       ["projects", "Major Projects", FolderGit2],
@@ -187,6 +191,7 @@ export default function StudentCourse() {
                     ] as const)
                   : ([
                       ...(showLessons ? ([["learn", "Lessons", PlayCircle]] as const) : []),
+                      ...(hasLearning ? ([["videos", "Videos & MCQs", Video]] as const) : []),
                       ["assignments", "Assignments", ClipboardList],
                       ["certificate", "Certificate", Award],
                       ["about", "About", FileText],
@@ -208,6 +213,8 @@ export default function StudentCourse() {
               </nav>
 
               <div className="mt-6">
+                {hasLearning && tab === "videos" && <LearningPanel courseId={courseId} onAuthError={onAuthError} />}
+
                 {taskMode && TASK_TABS.includes(tab) && (
                   <TaskWorkspace courseId={courseId} tab={tab as TaskTab} onTab={setTab} onAuthError={onAuthError} />
                 )}

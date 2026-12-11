@@ -62,6 +62,8 @@ export type CompletionStatus = {
   requirements: { key: string; label: string; met: boolean }[];
   eligible: boolean;
   requiresApproval: boolean;
+  /** Present when the course has learning videos or MCQ assessments */
+  learning?: { videos_total: number; videos_completed: number; assessments_total?: number } | null;
 };
 
 export type CertificateInfo = {
@@ -217,13 +219,27 @@ export type CourseTask = {
 };
 
 export type LmsConfig = {
-  screenshots: { provider: "none" | "cloudinary" | "imagekit"; max_count: number; max_size_mb: number; allow_github_links: boolean; formats: string[] };
+  screenshots: { provider: "none" | "cloudinary" | "imagekit"; own_cloudinary?: boolean; max_count: number; max_size_mb: number; allow_github_links: boolean; formats: string[] };
   peer_review: { enabled: boolean; task_types: TaskType[]; reviewers_per_submission: number; deadline_days: number };
   points: Record<string, number>;
 };
 
+/** A student's Cloudinary connection (the API secret is never returned). */
+export type CloudinaryStatus = {
+  configured: boolean;
+  cloud_name: string;
+  /** masked, e.g. "•••• 1234" */
+  api_key: string;
+  status: "ok" | "failed" | "not_configured";
+  last_error: string;
+  verified_at: string | null;
+  updated_at: string | null;
+};
+
 export type UploadSignature = {
   provider: "cloudinary" | "imagekit";
+  /** "student" = the student's own Cloudinary account */
+  account?: "student" | "platform";
   folder: string;
   upload_url: string;
   fields: Record<string, string | number>;
@@ -285,6 +301,8 @@ export class ApiError extends Error {
   constructor(
     message: string,
     public status: number,
+    /** The server's JSON body (e.g. { error, fields }) */
+    public body: Record<string, unknown> | null = null,
   ) {
     super(message);
   }
@@ -299,7 +317,7 @@ export async function studentFetch<T>(path: string, init: RequestInit = {}): Pro
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
-    throw new ApiError(data.error || `Request failed (${response.status})`, response.status);
+    throw new ApiError(data.error || `Request failed (${response.status})`, response.status, data);
   }
 
   return data as T;
@@ -321,3 +339,42 @@ export function safeRedirectPath(value: unknown, fallback = "/student-dashboard"
   if (value.startsWith("/login") || value.startsWith("/register")) return fallback;
   return value;
 }
+
+/* ---------- Learning videos and MCQs ---------- */
+export type FinalStatus = {
+  max_attempts: number;
+  attempts_used: number;
+  remaining: number;
+  in_progress: { id: string; attempt_no: number; started_at: string } | null;
+  /** When the next attempt opens (server time), if the student has to wait */
+  next_eligible_at: string | null;
+  can_start: boolean;
+  passed: boolean;
+  locked: boolean;
+  finished: boolean;
+  best_percent: number | null;
+  server_time: string;
+  history: { attempt_no: number; submitted_at: string; score: number; total: number; percent: number; passed: boolean; correct_count: number; question_count: number }[];
+};
+export type LearningItem =
+  | { kind: "video"; id: string; title: string; description: string; duration_seconds: number; thumbnail_url: string | null; stream_url: string | null; week: number; module: string; locked: boolean;
+      progress: { position: number; percent: number; completed: boolean; completed_at: string | null; points_awarded: number } }
+  | { kind: "practice"; id: string; title: string; description: string; question_count: number; week: number; module: string; locked: boolean; progress: { answered: number; correct: number } }
+  | { kind: "final"; id: string; title: string; description: string; question_count: number; pass_percent: number; week: number; module: string; locked: boolean; status: FinalStatus };
+export type LearningResponse = {
+  course: { id: string; title: string };
+  settings: { video_points: number; video_watch_percent: number; video_mandatory: boolean; practice_points: number; final_points_per_correct: number; final_max_attempts: number; final_gap_hours: number };
+  summary: { videos_total: number; videos_completed: number; percent: number; points: number };
+  weeks: { week: number; title: string; modules: { name: string; items: LearningItem[] }[] }[];
+};
+export type PracticeQuestion = { id: string; text: string; options: string[]; points: number; attempts: number; solved: boolean; last_selected: number | null; correct_option?: number; explanation?: string };
+export type PracticeAssessment = { id: string; kind: "practice"; title: string; description: string; locked: boolean; questions: PracticeQuestion[]; summary: { total: number; solved: number; points: number } };
+export type FinalAssessment = { id: string; kind: "final"; title: string; description: string; locked: boolean; question_count: number; marks_per_question: number; pass_percent: number; status: FinalStatus };
+export type FinalAttempt = { attempt_id: string; attempt_no: number; started_at: string; questions: { id: string; text: string; options: string[] }[]; resumed: boolean; status: FinalStatus };
+export type FinalResult = {
+  attempt_no: number; score: number; total: number; percent: number; passed: boolean; correct_count: number; question_count: number; points_awarded: number;
+  review: { id: string; text: string; options: string[]; selected: number | null; correct: boolean; correct_option?: number; explanation?: string }[];
+  answers_revealed: boolean;
+  status: FinalStatus;
+};
+export type VideoProgressResult = { position: number; watched_seconds: number; percent: number; completed: boolean; completed_at: string | null; just_completed: boolean; points_awarded: number; required_percent: number };

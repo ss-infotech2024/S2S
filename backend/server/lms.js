@@ -191,10 +191,14 @@ export function createLms(ctx) {
 
   async function setup() {
     fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-    await collections.lesson_progress.createIndex({ studentId: 1, course_id: 1, lesson_id: 1 }, { unique: true });
-    await collections.assignment_submissions.createIndex({ assignment_id: 1, studentId: 1 }, { unique: true });
-    await collections.certificates.createIndex({ studentId: 1, course_id: 1 }, { unique: true });
-    await collections.certificates.createIndex({ certificate_id: 1 }, { unique: true });
+    await Promise.all([
+      collections.lesson_progress.createIndex({ studentId: 1, course_id: 1, lesson_id: 1 }, { unique: true }),
+      collections.assignment_submissions.createIndex({ assignment_id: 1, studentId: 1 }, { unique: true }),
+      collections.assignment_submissions.createIndex({ studentId: 1, course_id: 1 }),
+      collections.assignments.createIndex({ course_id: 1 }),
+      collections.certificates.createIndex({ studentId: 1, course_id: 1 }, { unique: true }),
+      collections.certificates.createIndex({ certificate_id: 1 }, { unique: true }),
+    ]);
   }
 
   async function saveUpload(file, owner) {
@@ -223,22 +227,26 @@ export function createLms(ctx) {
   }
 
   /** Progress and certificate requirements, computed only from stored data. */
-  async function completionStatus(course, studentId) {
+  async function completionStatus(course, studentId, knownStudent = null) {
     const config = normalizeCompletion(course.completion);
     const lessons = publishedLessons(course);
-    const done = new Set(
-      (await collections.lesson_progress.find({ studentId, course_id: course.id }).toArray())
-        .map(p => p.lesson_id)
-    );
+    const tasksOn = course.tasks_enabled === true;
+    // Everything this needs, fetched in parallel and with only the fields it uses.
+    const [progressRows, assignments, submissionRows, student, taskRows, approvedRows, learning] = await Promise.all([
+      collections.lesson_progress.find({ studentId, course_id: course.id }, { projection: { lesson_id: 1 } }).toArray(),
+      collections.assignments.find({ course_id: course.id, active: { $ne: false } }).toArray(),
+      collections.assignment_submissions.find({ studentId, course_id: course.id }).toArray(),
+      tasksOn ? (knownStudent ?? collections.students.findOne({ studentId })) : null,
+      tasksOn ? collections.course_tasks.find({ course_id: course.id, published: { $ne: false } }, { projection: { id: 1, type: 1, plan_8_week: 1 } }).toArray() : [],
+      tasksOn ? collections.task_submissions.find({ studentId, course_id: course.id, status: "approved" }, { projection: { task_id: 1 } }).toArray() : [],
+      ctx.learningRequirements ? ctx.learningRequirements(course, studentId) : null,
+    ]);
+    const done = new Set(progressRows.map(p => p.lesson_id));
     const completedLessonIds = lessons.filter(l => done.has(l.id)).map(l => l.id);
     const requiredLessons = lessons.filter(l => l.required);
     const requiredDone = requiredLessons.filter(l => done.has(l.id)).length;
 
-    const assignments = await collections.assignments.find({ course_id: course.id, active: { $ne: false } }).toArray();
-    const submissions = new Map(
-      (await collections.assignment_submissions.find({ studentId, course_id: course.id }).toArray())
-        .map(s => [s.assignment_id, s])
-    );
+    const submissions = new Map(submissionRows.map(s => [s.assignment_id, s]));
 
     const requirements = [];
     if (config.require_all_lessons && requiredLessons.length) {
@@ -263,14 +271,10 @@ export function createLms(ctx) {
     // Task-based courses: progress counts admin-approved tasks only, and the certificate needs
     // every weekly assignment, major project and the final project approved.
     let taskProgress = null;
-    if (course.tasks_enabled === true) {
+    if (tasksOn) {
       // Students kept on the original 8-week plan are measured against its tasks only (plans.js).
-      const student = await collections.students.findOne({ studentId });
-      const tasks = planTasks(await collections.course_tasks.find({ course_id: course.id, published: { $ne: false } }).toArray(), student, course.id);
-      const approved = new Set(
-        (await collections.task_submissions.find({ studentId, course_id: course.id, status: "approved" }).toArray())
-          .map(s => s.task_id)
-      );
+      const tasks = planTasks(taskRows, student, course.id);
+      const approved = new Set(approvedRows.map(s => s.task_id));
       const graded = tasks.filter(t => t.type !== "daily");
       const gradedDone = graded.filter(t => approved.has(t.id)).length;
       taskProgress = { total: tasks.length, approved: tasks.filter(t => approved.has(t.id)).length };
@@ -282,6 +286,8 @@ export function createLms(ctx) {
         });
       }
     }
+    // Learning videos and the final assessment add their own requirements when the course has them.
+    if (learning?.requirements?.length) requirements.push(...learning.requirements);
 
     const lessonProgress = lessons.length ? Math.round((completedLessonIds.length / lessons.length) * 100) : 0;
     return {
@@ -294,7 +300,8 @@ export function createLms(ctx) {
       approvedTasks: taskProgress?.approved ?? 0,
       requirements,
       eligible: requirements.length > 0 && requirements.every(r => r.met),
-      requiresApproval: config.require_admin_approval
+      requiresApproval: config.require_admin_approval,
+      learning: learning?.summary ?? null
     };
   }
 

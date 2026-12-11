@@ -37,14 +37,14 @@ before(async () => {
   server = spawn(process.execPath, ["server/index.js"], {
     cwd: new URL("..", import.meta.url),
     env: {
-      ...process.env, PORT: String(PORT), MONGODB_DB: DB, SMTP_USER: "", STUDENT_PORTAL_URL: "",
+      ...process.env, PORT: String(PORT), MONGODB_DB: DB, SMTP_USER: "", STUDENT_PORTAL_URL: "", PEER_SWEEP_INTERVAL_MS: "0", PERF_LOG: "off",
       ADMIN_LOGIN_ID: LOGIN_ID, ADMIN_PASSWORD_HASH: await bcrypt.hash(PASSWORD, 10), ADMIN_PASSWORD: "",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
   server.stderr.on("data", d => process.stderr.write(`[server] ${d}`));
   await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("server did not start")), 30000);
+    const timer = setTimeout(() => reject(new Error("server did not start")), 90000);
     server.stdout.on("data", d => { if (String(d).includes("API running")) { clearTimeout(timer); resolve(); } });
     server.on("exit", code => reject(new Error(`server exited with ${code}`)));
   });

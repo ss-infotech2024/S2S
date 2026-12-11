@@ -7,6 +7,7 @@ const KIND_LABEL: Record<string, string> = {
   daily_approved: "Daily task approved", weekly_approved: "Weekly assignment approved", project_approved: "Major project approved",
   final_approved: "Final project approved", review_correct: "Accurate peer review", review_incorrect: "Inaccurate peer review",
   admin_adjustment: "Manual adjustment", admin_penalty: "Penalty",
+  video_completed: "Video completed", mcq_practice_correct: "Practice MCQ — correct answer", mcq_final_correct: "Final MCQ — correct answer",
 };
 const when = (v?: string) => (v ? new Date(v).toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }) : "—");
 

@@ -1,6 +1,6 @@
 import { useEffect, useState, FormEvent } from "react";
-import { BrowserRouter, NavLink, Navigate, Route, Routes } from "react-router-dom";
-import { nav } from "./resources";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import Sidebar from "./Sidebar";
 import { readSync, adminLogin, adminSession, adminLogout, usesServerLogin, SIGNED_OUT } from "./store";
 import Settings from "./Settings";
 import ResourcePage from "./ResourcePage";
@@ -16,6 +16,9 @@ import WeeklyVerification from "./WeeklyVerification";
 import PeerReviews from "./PeerReviews";
 import Points from "./Points";
 import LmsSettings from "./LmsSettings";
+import VideoManagement from "./VideoManagement";
+import McqManagement from "./McqManagement";
+import AssessmentResults from "./AssessmentResults";
 
 // With a backend (VITE_API_URL set) the login is checked by the server and the session is an HttpOnly cookie.
 // The VITE_ADMIN_* values are only used by the browser-only demo mode; the build drops them when VITE_API_URL is set.
@@ -92,7 +95,6 @@ function Login({ onDone }: { onDone: () => void }) {
 export default function App() {
   // null while asking the server whether the session cookie is still valid.
   const [authed, setAuthed] = useState<boolean | null>(usesServerLogin ? null : sessionStorage.getItem(AUTH) === "1");
-  const [open, setOpen] = useState(false);
   const signOut = () => { sessionStorage.removeItem(AUTH); setAuthed(false); adminLogout(); };
 
   useEffect(() => {
@@ -119,16 +121,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <div className="shell">
-        <aside className={open ? "open" : ""}>
-          <div className="brand">
-            <span className="plate"><img src="/logo.png" alt="" /></span><b>Skill Training Center</b>
-            <button className="burger" aria-label="Toggle menu" aria-expanded={open} onClick={() => setOpen(!open)}>☰</button>
-          </div>
-          <nav aria-label="Main">
-            {nav.map((n) => <NavLink key={n.to} to={`/${n.to}`} onClick={() => setOpen(false)}>{n.label}</NavLink>)}
-          </nav>
-          <div className="who"><button onClick={signOut}>Sign out</button></div>
-        </aside>
+        <Sidebar onSignOut={signOut} />
         <main>
           <Routes>
             <Route path="/" element={<Navigate to="/dashboard" replace />} />
@@ -145,6 +138,9 @@ export default function App() {
             <Route path="/peer-reviews" element={<PeerReviews />} />
             <Route path="/points" element={<Points />} />
             <Route path="/lms-settings" element={<LmsSettings />} />
+            <Route path="/videos" element={<VideoManagement />} />
+            <Route path="/mcqs" element={<McqManagement />} />
+            <Route path="/assessment-results" element={<AssessmentResults />} />
             <Route path="/:name" element={<ResourcePage />} />
           </Routes>
         </main>

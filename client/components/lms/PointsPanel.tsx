@@ -9,6 +9,7 @@ const KIND_LABEL: Record<string, string> = {
   daily_approved: "Daily task approved", weekly_approved: "Weekly assignment approved", project_approved: "Major project approved",
   final_approved: "Final project approved", review_correct: "Accurate peer review", review_incorrect: "Inaccurate peer review",
   admin_adjustment: "Adjustment by trainer", admin_penalty: "Penalty from trainer",
+  video_completed: "Video completed", mcq_practice_correct: "Practice MCQ answered correctly", mcq_final_correct: "Final MCQ answered correctly",
 };
 
 export default function PointsPanel({ courseId, onAuthError }: { courseId: string; onAuthError: (e: unknown) => void }) {

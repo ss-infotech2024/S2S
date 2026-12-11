@@ -31,6 +31,12 @@ export const DEFAULT_SETTINGS = {
   peer_review: { enabled: true, task_types: ["daily"], reviewers_per_submission: 2, deadline_days: 2, fallback: "course_peers" },
   trust: { warning_threshold: 70, restriction_threshold: 50, min_judged_reviews: 5, suspension_flag_incorrect: 5 },
   weekly: { require_peer_reviews: false, allow_bulk_approval: true },
+  // Learning videos and MCQs (server/learning.js).
+  learning: {
+    video_points: 5, video_watch_percent: 90, video_mandatory: false,
+    practice_points: 2, final_points_per_correct: 5,
+    final_max_attempts: 3, final_gap_hours: 24, final_required_for_certificate: true,
+  },
 };
 const PROVIDERS = ["none", "cloudinary", "imagekit"];
 const FALLBACKS = ["course_peers", "wait", "admin"];
@@ -40,7 +46,7 @@ const TASK_TYPES = ["daily", "weekly", "project", "final"];
 export function normalizeSettings(input = {}) {
   const s = input && typeof input === "object" ? input : {};
   const d = DEFAULT_SETTINGS;
-  const sc = s.screenshots ?? {}, pt = s.points ?? {}, pr = s.peer_review ?? {}, tr = s.trust ?? {}, wk = s.weekly ?? {};
+  const sc = s.screenshots ?? {}, pt = s.points ?? {}, pr = s.peer_review ?? {}, tr = s.trust ?? {}, wk = s.weekly ?? {}, ln = s.learning ?? {};
   const restriction = clampInt(tr.restriction_threshold, 0, 100, d.trust.restriction_threshold);
   return {
     screenshots: {
@@ -64,6 +70,17 @@ export function normalizeSettings(input = {}) {
       suspension_flag_incorrect: clampInt(tr.suspension_flag_incorrect, 1, 1000, d.trust.suspension_flag_incorrect),
     },
     weekly: { require_peer_reviews: wk.require_peer_reviews === true, allow_bulk_approval: wk.allow_bulk_approval !== false },
+    learning: {
+      video_points: clampInt(ln.video_points, 0, 10000, d.learning.video_points),
+      video_watch_percent: clampInt(ln.video_watch_percent, 10, 100, d.learning.video_watch_percent),
+      video_mandatory: ln.video_mandatory === true,
+      practice_points: clampInt(ln.practice_points, 0, 10000, d.learning.practice_points),
+      final_points_per_correct: clampInt(ln.final_points_per_correct, 0, 10000, d.learning.final_points_per_correct),
+      // The final-assessment rules are fixed by policy (3 attempts, 24 hours apart); kept here for display.
+      final_max_attempts: d.learning.final_max_attempts,
+      final_gap_hours: d.learning.final_gap_hours,
+      final_required_for_certificate: ln.final_required_for_certificate !== false,
+    },
   };
 }
 
@@ -98,16 +115,21 @@ export function cloudinarySignature(params, secret) {
 export const imagekitSignature = (token, expire, privateKey) =>
   crypto.createHmac("sha1", privateKey).update(String(token) + String(expire)).digest("hex");
 
-export function uploadSignature(provider, folder) {
+/** The platform's Cloudinary credentials from the environment. */
+const platformCloudinary = () => ({ cloud_name: process.env.CLOUDINARY_CLOUD_NAME, api_key: process.env.CLOUDINARY_API_KEY, api_secret: process.env.CLOUDINARY_API_SECRET });
+
+/** Signed upload parameters. `creds` = a student's own Cloudinary account (otherwise the platform's). */
+export function uploadSignature(provider, folder, creds = null) {
   const env = process.env;
   if (provider === "cloudinary") {
+    const c = creds ?? platformCloudinary();
     const params = { allowed_formats: IMAGE_FORMATS.join(","), folder, timestamp: Math.floor(Date.now() / 1000) };
-    // Optional signed preset, e.g. one with a maximum file size, so Cloudinary itself refuses oversized files.
-    if (env.CLOUDINARY_UPLOAD_PRESET) params.upload_preset = env.CLOUDINARY_UPLOAD_PRESET;
+    // Optional signed preset (platform account only), e.g. one with a maximum file size.
+    if (!creds && env.CLOUDINARY_UPLOAD_PRESET) params.upload_preset = env.CLOUDINARY_UPLOAD_PRESET;
     return {
-      provider, folder,
-      upload_url: `https://api.cloudinary.com/v1_1/${env.CLOUDINARY_CLOUD_NAME}/image/upload`,
-      fields: { ...params, api_key: env.CLOUDINARY_API_KEY, signature: cloudinarySignature(params, env.CLOUDINARY_API_SECRET) },
+      provider, folder, account: creds ? "student" : "platform",
+      upload_url: `https://api.cloudinary.com/v1_1/${c.cloud_name}/image/upload`,
+      fields: { ...params, api_key: c.api_key, signature: cloudinarySignature(params, c.api_secret) },
     };
   }
   const token = newId();
@@ -135,19 +157,20 @@ async function fetchJson(url, init = {}, ms = 8000) {
 class EvidenceError extends Error {}
 
 /** Confirms with the provider (server to server) that an uploaded file exists, is an image, is small enough and is in this student's folder. */
-async function verifyUpload(item, provider, folder, maxBytes) {
+async function verifyUpload(item, provider, folder, maxBytes, creds = null) {
   const env = process.env;
   if (provider === "cloudinary") {
+    const c = creds ?? platformCloudinary();
     const publicId = str(item.public_id, 300);
     if (!publicId.startsWith(`${folder}/`)) throw new EvidenceError("An uploaded screenshot does not belong to this task.");
     const base = (env.CLOUDINARY_API_BASE || "https://api.cloudinary.com").replace(/\/$/, "");
-    const auth = Buffer.from(`${env.CLOUDINARY_API_KEY}:${env.CLOUDINARY_API_SECRET}`).toString("base64");
+    const auth = Buffer.from(`${c.api_key}:${c.api_secret}`).toString("base64");
     const path = publicId.split("/").map(encodeURIComponent).join("/");
-    const { status, data } = await fetchJson(`${base}/v1_1/${env.CLOUDINARY_CLOUD_NAME}/resources/image/upload/${path}`, { headers: { Authorization: `Basic ${auth}` } });
+    const { status, data } = await fetchJson(`${base}/v1_1/${c.cloud_name}/resources/image/upload/${path}`, { headers: { Authorization: `Basic ${auth}` } });
     if (status !== 200 || !data) throw new EvidenceError("An uploaded screenshot could not be found. Please upload it again.");
     if (!IMAGE_FORMATS.includes(String(data.format).toLowerCase())) throw new EvidenceError("Screenshots must be JPG, PNG or WebP images.");
     if (Number(data.bytes) > maxBytes) throw new EvidenceError(`Each screenshot must be under ${maxBytes / 1024 / 1024} MB.`);
-    return { source: "upload", provider, url: data.secure_url, public_id: data.public_id, bytes: Number(data.bytes) || 0, format: data.format, width: data.width ?? null, height: data.height ?? null };
+    return { source: "upload", provider, account: creds ? "student" : "platform", url: data.secure_url, public_id: data.public_id, bytes: Number(data.bytes) || 0, format: data.format, width: data.width ?? null, height: data.height ?? null };
   }
   const fileId = str(item.file_id, 100);
   if (!/^[A-Za-z0-9_-]{1,100}$/.test(fileId)) throw new EvidenceError("An uploaded screenshot is invalid.");
@@ -283,19 +306,31 @@ export function createPeer(ctx) {
   const { collections, send, readBody, isObject, isAdmin, getSessionStudent, assignedCourseIds } = ctx;
 
   async function setup() {
-    await collections.peer_review_assignments.createIndex({ submission_id: 1, attempt: 1 });
-    await collections.peer_review_assignments.createIndex({ reviewer_id: 1, status: 1 });
-    await collections.peer_review_assignments.createIndex({ submission_id: 1, attempt: 1, reviewer_id: 1 }, { unique: true });
-    await collections.peer_reviews.createIndex({ assignment_id: 1 }, { unique: true });
-    await collections.peer_reviews.createIndex({ submission_id: 1 });
-    await collections.student_points_transactions.createIndex({ key: 1 }, { unique: true });
-    await collections.student_points_transactions.createIndex({ studentId: 1, created_at: -1 });
-    await collections.reviewer_reputation.createIndex({ studentId: 1 }, { unique: true });
-    await collections.task_audit_logs.createIndex({ at: -1 });
+    await Promise.all([
+      collections.peer_review_assignments.createIndex({ submission_id: 1, attempt: 1 }),
+      collections.peer_review_assignments.createIndex({ reviewer_id: 1, status: 1 }),
+      collections.peer_review_assignments.createIndex({ submission_id: 1, attempt: 1, reviewer_id: 1 }, { unique: true }),
+      collections.peer_review_assignments.createIndex({ status: 1, due_at: 1 }), // sweep()
+      collections.peer_reviews.createIndex({ assignment_id: 1 }, { unique: true }),
+      collections.peer_reviews.createIndex({ submission_id: 1 }),
+      collections.student_points_transactions.createIndex({ key: 1 }, { unique: true }),
+      collections.student_points_transactions.createIndex({ studentId: 1, created_at: -1 }),
+      collections.student_points_transactions.createIndex({ course_id: 1, studentId: 1 }), // leaderboards
+      collections.reviewer_reputation.createIndex({ studentId: 1 }, { unique: true }),
+      collections.task_audit_logs.createIndex({ at: -1 }),
+      collections.task_submissions.createIndex({ status: 1, peer_review_started_at: 1 }), // sweep()
+      collections.task_submissions.createIndex({ studentId: 1, course_id: 1 }),
+    ]);
   }
 
+  // Settings are read on most requests; keep them in memory and refresh on save (or after 30s,
+  // in case another server instance changed them).
+  let settingsCache = null;
   async function getSettings() {
-    return normalizeSettings(await collections.lms_settings.findOne({ id: "lms" }));
+    if (settingsCache && Date.now() - settingsCache.at < 30_000) return settingsCache.value;
+    const value = normalizeSettings(await collections.lms_settings.findOne({ id: "lms" }));
+    settingsCache = { value, at: Date.now() };
+    return value;
   }
 
   const audit = (action, data = {}, actor = "system") =>
@@ -316,13 +351,16 @@ export function createPeer(ctx) {
     const folderUrl = str(body.screenshot_folder_url, 500);
     const provider = activeProvider(settings);
     const folder = uploadFolder(studentId, task.id);
+    const own = items.some(i => i?.source === "upload") && ctx.studentCloudinary ? await ctx.studentCloudinary(studentId) : null;
     const out = [];
 
     for (const item of items) {
       if (!item || typeof item !== "object") continue;
       if (item.source === "upload") {
-        if (provider === "none" || item.provider !== provider) throw new EvidenceError("Direct screenshot upload is not available right now. Use GitHub screenshot links.");
-        out.push(await verifyUpload(item, provider, folder, maxBytes));
+        // Verified in the student's own Cloudinary account when they have one, otherwise the platform's.
+        if (own && item.provider === "cloudinary") out.push(await verifyUpload(item, "cloudinary", folder, maxBytes, own));
+        else if (provider !== "none" && item.provider === provider) out.push(await verifyUpload(item, provider, folder, maxBytes));
+        else throw new EvidenceError("Set up your Cloudinary account in your profile to upload screenshots.");
       } else if (item.source === "github") {
         if (!settings.screenshots.allow_github_links) throw new EvidenceError("GitHub screenshot links are turned off. Upload the screenshots instead.");
         out.push({ source: "github", provider: "github", url: await checkImageLink(str(item.url, 600), maxBytes) });
@@ -529,7 +567,13 @@ export function createPeer(ctx) {
   }
 
   /** Expires overdue reviews (0 points) and moves stale submissions on. Runs lazily on reads, so no scheduler is needed. */
+  // The sweep is maintenance, not part of a request's answer: run it at most once a minute
+  // (PEER_SWEEP_INTERVAL_MS; 0 = every call) instead of on every page load.
+  const SWEEP_MS = Number(process.env.PEER_SWEEP_INTERVAL_MS ?? 60_000);
+  let lastSweep = 0;
   async function sweep() {
+    if (SWEEP_MS > 0 && Date.now() - lastSweep < SWEEP_MS) return;
+    lastSweep = Date.now();
     const now = new Date().toISOString();
     const overdue = await collections.peer_review_assignments.find({ status: "pending", due_at: { $lt: now } }).toArray();
     for (const a of overdue) {
@@ -687,9 +731,12 @@ export function createPeer(ctx) {
     if (a === "student" && b === "lms-config" && parts.length === 4 && method === "GET") {
       const student = await sessionStudent(req, res);
       if (!student) return true;
-      const s = await getSettings();
+      const [s, own] = await Promise.all([getSettings(), ctx.studentCloudinary ? ctx.studentCloudinary(student.studentId) : null]);
       return send(res, 200, {
-        screenshots: { provider: activeProvider(s), max_count: s.screenshots.max_count, max_size_mb: s.screenshots.max_size_mb, allow_github_links: s.screenshots.allow_github_links, formats: IMAGE_FORMATS },
+        screenshots: {
+          provider: own ? "cloudinary" : activeProvider(s), own_cloudinary: !!own,
+          max_count: s.screenshots.max_count, max_size_mb: s.screenshots.max_size_mb, allow_github_links: s.screenshots.allow_github_links, formats: IMAGE_FORMATS,
+        },
         peer_review: { enabled: s.peer_review.enabled, task_types: s.peer_review.task_types, reviewers_per_submission: s.peer_review.reviewers_per_submission, deadline_days: s.peer_review.deadline_days },
         points: s.points,
       }), true;
@@ -827,6 +874,7 @@ export function createPeer(ctx) {
           return send(res, 400, { error: `${next.screenshots.provider === "cloudinary" ? "Cloudinary" : "ImageKit"} credentials are not set in the server environment yet.` }), true;
         }
         await collections.lms_settings.updateOne({ id: "lms" }, { $set: { ...next, id: "lms", updated_at: new Date().toISOString() } }, { upsert: true });
+        settingsCache = null;
         await audit("settings_updated", { details: next }, "admin");
       }
       return send(res, 200, { settings: await getSettings(), providers: providerStatus() }), true;
@@ -839,7 +887,7 @@ export function createPeer(ctx) {
       const courseId = url.searchParams.get("course_id") ?? "";
       const course = isId(courseId) ? await collections.courses.findOne({ id: courseId }) : null;
       if (!course) return send(res, 400, { error: "Choose a course" }), true;
-      const allTasks = await collections.course_tasks.find({ course_id: courseId, published: { $ne: false } }).toArray();
+      const allTasks = await collections.course_tasks.find({ course_id: courseId, published: { $ne: false } }, { projection: { guide: 0, instructions: 0, description: 0 } }).toArray();
       const weeks = [...new Set(allTasks.map(t => t.week))].sort((x, y) => x - y);
       const week = clampInt(url.searchParams.get("week"), 1, 52, weeks[0] ?? 1);
       const tasks = allTasks.filter(t => t.week === week)
@@ -1038,7 +1086,7 @@ export function createPeer(ctx) {
   }
 
   return {
-    setup, getSettings, sweep, handle, finalize, onSubmitted, resolveScreenshots, authorPeerInfo, peerApplies,
+    setup, getSettings, addPoints, sweep, handle, finalize, onSubmitted, resolveScreenshots, authorPeerInfo, peerApplies,
     activeProvider, uploadFolder, audit, EvidenceError,
   };
 }

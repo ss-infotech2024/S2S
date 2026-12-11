@@ -129,9 +129,27 @@ export default function TaskWorkspace({ courseId, tab, onTab, onAuthError }: {
     return { total, approved: byStatus.approved, percent: total ? Math.round((byStatus.approved / total) * 100) : 0, byType, byStatus };
   }, [tasks]);
   const openTask = tasks.find((t) => t.id === openId) ?? null;
+  // The task list is light (no steps or guide); the full task is loaded when it is opened.
+  const [detailed, setDetailed] = useState<Set<string>>(new Set());
+  const [detailError, setDetailError] = useState("");
+  useEffect(() => {
+    if (!openId || detailed.has(openId)) return;
+    let cancelled = false;
+    setDetailError("");
+    studentFetch<{ task: CourseTask }>(`/api/student/courses/${encodeURIComponent(courseId)}/tasks/${encodeURIComponent(openId)}`)
+      .then(({ task }) => {
+        if (cancelled) return;
+        setData((d) => (d ? { ...d, tasks: d.tasks.map((x) => (x.id === task.id ? task : x)) } : d));
+        setDetailed((prev) => new Set(prev).add(task.id));
+      })
+      .catch((e) => !cancelled && (e instanceof ApiError && e.status === 401 ? onAuthError(e) : setDetailError(e instanceof Error ? e.message : "Could not open this task.")));
+    return () => { cancelled = true; };
+  }, [openId, detailed, courseId, onAuthError]);
 
-  const replaceTask = (t: CourseTask) =>
+  const replaceTask = (t: CourseTask) => {
     setData((d) => (d ? { ...d, tasks: d.tasks.map((x) => (x.id === t.id ? t : x)) } : d));
+    if (Array.isArray(t.instructions)) setDetailed((prev) => new Set(prev).add(t.id));
+  };
 
   if (tab === "reviews") return <PeerReviewsPanel courseId={courseId} onAuthError={onAuthError} />;
   if (tab === "points") return <PointsPanel courseId={courseId} onAuthError={onAuthError} />;
@@ -316,7 +334,15 @@ export default function TaskWorkspace({ courseId, tab, onTab, onAuthError }: {
 
       <Sheet open={!!openTask} onOpenChange={(o) => !o && setOpenId(null)}>
         <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-xl">
-          {openTask && (
+          {openTask && !detailed.has(openTask.id) && (
+            <div className="flex h-full items-center justify-center p-8 text-sm text-slate-500">
+              {detailError
+                ? <span className="text-rose-600">{detailError}</span>
+                : <span className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Opening task...</span>}
+              <SheetTitle className="sr-only">{openTask.title}</SheetTitle>
+            </div>
+          )}
+          {openTask && detailed.has(openTask.id) && (
             <TaskDetail
               key={openTask.id}
               courseId={courseId}
@@ -400,6 +426,7 @@ function TaskDetail({ courseId, config, task: t, weekTitle, onChange, onAuthErro
   const shotLevel = t.requirements.screenshots ?? (t.type === "daily" ? "required" : "optional");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<"" | "start" | "submit">("");
+  const [uploading, setUploading] = useState(false);
   const base = `/api/student/courses/${encodeURIComponent(courseId)}/tasks/${encodeURIComponent(t.id)}`;
 
   const fail = (e: unknown) => {
@@ -549,7 +576,7 @@ function TaskDetail({ courseId, config, task: t, weekTitle, onChange, onAuthErro
           {shotLevel !== "not_needed" && (
             <ScreenshotEvidence
               base={base} config={config} value={shots} onChange={setShots}
-              required={shotLevel === "required"} error={errors.screenshots}
+              required={shotLevel === "required"} error={errors.screenshots} onBusyChange={setUploading}
             />
           )}
           <label className="block text-sm">
@@ -561,8 +588,8 @@ function TaskDetail({ courseId, config, task: t, weekTitle, onChange, onAuthErro
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
             />
           </label>
-          <Button type="submit" disabled={!!busy} className="w-full sm:w-auto">
-            {busy === "submit" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />} {submitLabel}
+          <Button type="submit" disabled={!!busy || uploading} className="w-full sm:w-auto">
+            {busy === "submit" || uploading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />} {uploading ? "Uploading screenshots…" : submitLabel}
           </Button>
           {t.status === "submitted" && <p className="text-xs text-slate-500">You can update your links until your trainer starts the review.</p>}
           {t.peer_review && t.status !== "submitted" && (

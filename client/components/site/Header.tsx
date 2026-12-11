@@ -1,6 +1,6 @@
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { LogIn, BookOpen, LayoutDashboard, ClipboardList, LogOut, ChevronDown } from "lucide-react";
+import { LogIn, BookOpen, LayoutDashboard, ClipboardList, LogOut, ChevronDown, UserCog } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AnimatePresence, motion, useScroll, useSpring } from "framer-motion";
 import { cn } from "@/lib/utils";
@@ -257,6 +257,9 @@ export default function Header() {
           </Link>
           <Link to="/student-dashboard#my-courses" onClick={() => { setProfileOpen(false); setOpen(false); }} className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-violet-50 hover:text-violet-800">
             <BookOpen className="h-4 w-4" /> My Courses
+          </Link>
+          <Link to="/student-dashboard/profile" onClick={() => { setProfileOpen(false); setOpen(false); }} className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-violet-50 hover:text-violet-800">
+            <UserCog className="h-4 w-4" /> My Profile &amp; Cloudinary
           </Link>
           {/* <Link to="/my-enrollments" onClick={() => { setProfileOpen(false); setOpen(false); }} className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-violet-50 hover:text-violet-800">
             <ClipboardList className="h-4 w-4" /> My Enrollments

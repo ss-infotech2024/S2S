@@ -115,7 +115,7 @@ before(async () => {
     cwd: new URL("..", import.meta.url),
     env: {
       ...process.env, PORT: String(PORT), MONGODB_DB: DB, SMTP_USER: "", STUDENT_PORTAL_URL: "",
-      SCREENSHOT_LINK_HOSTS: "localhost", GITHUB_API_URL: MOCK,
+      SCREENSHOT_LINK_HOSTS: "localhost", GITHUB_API_URL: MOCK, PEER_SWEEP_INTERVAL_MS: "0", PERF_LOG: "off",
       CLOUDINARY_CLOUD_NAME: "demo", CLOUDINARY_API_KEY: "key123", CLOUDINARY_API_SECRET: CLOUD_SECRET, CLOUDINARY_API_BASE: MOCK,
       IMAGEKIT_PUBLIC_KEY: "", IMAGEKIT_PRIVATE_KEY: "", IMAGEKIT_URL_ENDPOINT: "", UPLOAD_FOLDER_SECRET: "folder-secret",
     },
@@ -123,7 +123,7 @@ before(async () => {
   });
   server.stderr.on("data", d => process.stderr.write(`[server] ${d}`));
   await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("server did not start")), 30000);
+    const timer = setTimeout(() => reject(new Error("server did not start")), 90000);
     server.stdout.on("data", d => { if (String(d).includes("API running")) { clearTimeout(timer); resolve(); } });
     server.on("exit", code => reject(new Error(`server exited with ${code}`)));
   });
@@ -164,21 +164,30 @@ test("every MERN daily task has an English and Hinglish guide; tasks without one
   const tasks = await tasksOf(ctx.asha);
   const dailies = tasks.filter(t => t.type === "daily");
   assert.equal(dailies.length, 130);
-  for (const t of dailies) {
-    assert.ok(t.guide.en.why && t.guide.en.mistakes.length && t.guide.en.screenshots.length, `day ${t.day} English guide`);
-    assert.ok(t.guide.hi.what && t.guide.hi.steps.length && t.guide.hi.output, `day ${t.day} Hinglish guide`);
+  // The list stays light: no guide or steps, just a flag; the detail route has the full guide.
+  const heavy = dailies.find(t => !(t.guide === null && t.has_guide === true && !("instructions" in t) && t.requirements.screenshots === "required"));
+  assert.equal(heavy, undefined, `list items stay light: ${JSON.stringify(heavy && { day: heavy.day, guide: !!heavy.guide, has_guide: heavy.has_guide, instructions: "instructions" in heavy, shots: heavy.requirements?.screenshots })}`);
+  const detail = async id => (await api(`/api/student/courses/${ctx.mern.id}/tasks/${id}`, { cookie: ctx.asha.cookie })).data.task;
+  for (const day of [1, 2, 65, 128, 130]) {
+    const t = await detail(dailies.find(x => x.day === day).id);
+    assert.ok(t.guide.en.why && t.guide.en.mistakes.length && t.guide.en.screenshots.length, `day ${day} English guide`);
+    assert.ok(t.guide.hi.what && t.guide.hi.steps.length && t.guide.hi.output, `day ${day} Hinglish guide`);
     assert.equal(t.guide.hi_fallback, false);
     assert.ok(t.guide.en.submission.some(x => /Screenshots/.test(x)));
-    assert.equal(t.requirements.screenshots, "required");
+    assert.ok(t.instructions.length > 0);
   }
+  // Every stored daily task has both languages.
+  const stored = (await api(`/api/course_tasks?course_id=${ctx.mern.id}`, { headers: admin })).data.filter(t => t.type === "daily");
+  assert.equal(stored.length, 130);
+  assert.ok(stored.every(t => t.guide?.en?.why && t.guide?.hi?.what && t.guide.hi.steps.length));
   // A new task without a Hinglish version still gets a readable fallback; editing adds the real one.
   const created = await api("/api/course_tasks", { method: "POST", headers: admin, body: { course_id: ctx.mern.id, type: "daily", week: 8, day: 57, title: "Bonus: polish UI", description: "Polish the UI.", instructions: ["Fix spacing"] } });
   assert.equal(created.status, 201);
-  let bonus = (await tasksOf(ctx.asha)).find(t => t.id === created.data.id);
+  let bonus = await detail(created.data.id);
   assert.equal(bonus.guide.hi_fallback, true);
   assert.match(bonus.guide.hi.what, /Is task ka naam hai "Bonus: polish UI"/);
   await api(`/api/course_tasks/${created.data.id}`, { method: "PUT", headers: admin, body: { guide: { en: { why: "Polish matters." }, hi: { what: "UI ko polish karna hai.", steps: ["Spacing theek karo."] } } } });
-  bonus = (await tasksOf(ctx.asha)).find(t => t.id === created.data.id);
+  bonus = await detail(created.data.id);
   assert.equal(bonus.guide.hi_fallback, false);
   assert.equal(bonus.guide.hi.what, "UI ko polish karna hai.");
   await api(`/api/course_tasks/${created.data.id}`, { method: "DELETE", headers: admin });

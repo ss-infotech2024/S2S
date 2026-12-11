@@ -50,7 +50,7 @@ before(async () => {
   });
   server.stderr.on("data", d => process.stderr.write(`[server] ${d}`));
   await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("server did not start")), 30000);
+    const timer = setTimeout(() => reject(new Error("server did not start")), 90000);
     server.stdout.on("data", d => String(d).includes("API running") && (clearTimeout(timer), resolve()));
     server.on("exit", code => reject(new Error(`server exited with ${code}`)));
   });

@@ -29,6 +29,10 @@ export function adminCredentials(env = process.env) {
 
 export function createAdminAuth({ sessions, send, readBody, isObject, parseCookies, cookieAttrs, trustProxy = false }) {
   const fails = new Map(); // key -> { n, until }
+  // Valid sessions are remembered briefly so admin pages don't pay a database round trip per request.
+  // Sign-out clears the entry here; expiry and credential changes are still checked on every use.
+  const cache = new Map(); // sessionHash -> { session, checkedAt }
+  const CACHE_MS = 30_000;
   const cookie = (value, maxAge) => `${ADMIN_COOKIE}=${value}; HttpOnly; Path=/api; ${cookieAttrs}; Max-Age=${maxAge}`;
   const clientIp = req => (trustProxy && String(req.headers["x-forwarded-for"] ?? "").split(",")[0].trim()) || req.socket.remoteAddress || "?";
 
@@ -45,15 +49,21 @@ export function createAdminAuth({ sessions, send, readBody, isObject, parseCooki
     const sid = parseCookies(req)[ADMIN_COOKIE];
     if (!sid || !/^[a-f0-9]{64}$/.test(sid)) return false;
     const creds = adminCredentials();
-    const s = await sessions.findOne({ sessionHash: sha256(sid) });
-    if (!s) return false;
+    const hash = sha256(sid);
     const now = Date.now();
+    const hit = cache.get(hash);
+    if (hit && now - hit.checkedAt < CACHE_MS && creds && hit.session.fingerprint === creds.fingerprint && hit.session.expiresAt.getTime() > now) return true;
+    const s = await sessions.findOne({ sessionHash: hash });
+    if (!s) { cache.delete(hash); return false; }
     // Changing the admin login ID or password signs every existing session out.
     if (!creds || s.fingerprint !== creds.fingerprint || s.expiresAt.getTime() <= now || s.lastSeenAt.getTime() + IDLE_MS <= now) {
       await sessions.deleteOne({ _id: s._id });
+      cache.delete(hash);
       return false;
     }
     if (now - s.lastSeenAt.getTime() > TOUCH_MS) await sessions.updateOne({ _id: s._id }, { $set: { lastSeenAt: new Date(now) } });
+    cache.set(hash, { session: s, checkedAt: now });
+    if (cache.size > 1000) cache.delete(cache.keys().next().value);
     return true;
   }
 
@@ -83,7 +93,10 @@ export function createAdminAuth({ sessions, send, readBody, isObject, parseCooki
 
     if (action === "logout" && req.method === "POST") {
       const sid = parseCookies(req)[ADMIN_COOKIE];
-      if (sid && /^[a-f0-9]{64}$/.test(sid)) await sessions.deleteOne({ sessionHash: sha256(sid) });
+      if (sid && /^[a-f0-9]{64}$/.test(sid)) {
+        cache.delete(sha256(sid));
+        await sessions.deleteOne({ sessionHash: sha256(sid) });
+      }
       return send(res, 200, { ok: true }, origin, { "Set-Cookie": cookie("", 0) }), true;
     }
 

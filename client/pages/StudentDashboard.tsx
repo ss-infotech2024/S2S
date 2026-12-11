@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Award, BookOpen, LogOut, ShieldCheck, Users } from "lucide-react";
+import { Award, BookOpen, LogOut, ShieldCheck, UserCog, Users } from "lucide-react";
 import { toast } from "sonner";
 import Layout from "@/components/site/Layout";
 import { getCourseById } from "@/data/courses";
@@ -94,12 +94,20 @@ export default function StudentDashboard() {
                   </p>
                 </div>
 
+                <div className="flex flex-wrap gap-2">
+                <Link
+                  to="/student-dashboard/profile"
+                  className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-100"
+                >
+                  <UserCog className="h-4 w-4" /> My Profile
+                </Link>
                 <button
                   onClick={handleLogout}
                   className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
                 >
                   <LogOut className="h-4 w-4" /> Logout
                 </button>
+                </div>
               </header>
 
               {taskCourse && lms && (

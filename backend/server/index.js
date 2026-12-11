@@ -4,7 +4,9 @@ import "dotenv/config";
 import http from "node:http";
 import fs from "node:fs";
 import crypto from "node:crypto";
+import zlib from "node:zlib";
 import { MongoClient } from "mongodb";
+import { track, instrumentMongo, requestContext } from "./perf.js";
 import nodemailer from "nodemailer";
 import bcrypt from "bcryptjs";
 import {
@@ -13,6 +15,9 @@ import {
 } from "./lms.js";
 import { createTasks, TASK_TABLES, courseFlags, normalizeCourseFlags, normalizeTask } from "./tasks.js";
 import { createAdminAuth } from "./adminAuth.js";
+import { createStudentCloud } from "./studentCloud.js";
+import { createLearning, LEARNING_TABLES } from "./learning.js";
+import { createLocalStorage } from "./storage.js";
 
 const SESSION_COOKIE = "s2s_student_session";
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
@@ -133,7 +138,7 @@ const PUBLIC_READ = new Set([
 const send = (res, code, data, origin = null, extraHeaders = {}) => {
   const headers = {
     "Content-Type": "application/json",
-    "Access-Control-Allow-Headers": "Content-Type,x-admin-token",
+    "Access-Control-Allow-Headers": "Content-Type,x-admin-token,x-file-name",
     "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
     "Vary": "Origin",
     ...extraHeaders,
@@ -144,13 +149,22 @@ const send = (res, code, data, origin = null, extraHeaders = {}) => {
     headers["Access-Control-Allow-Credentials"] = "true";
   }
 
-  res.writeHead(code, headers);
-
   if (code === 204 || data === undefined) {
+    res.writeHead(code, headers);
     return res.end();
   }
 
-  return res.end(JSON.stringify(data));
+  const body = JSON.stringify(data);
+  // Large JSON (task lists, reports) is gzip-compressed when the client accepts it.
+  if (body.length > 8192 && requestContext()?.acceptsGzip) {
+    headers["Content-Encoding"] = "gzip";
+    headers.Vary = "Origin, Accept-Encoding";
+    res.writeHead(code, headers);
+    zlib.gzip(body, (error, gz) => (error ? res.destroy(error) : res.end(gz)));
+    return;
+  }
+  res.writeHead(code, headers);
+  return res.end(body);
 };
 
 
@@ -387,11 +401,18 @@ async function start() {
     throw new Error("Set a strong ADMIN_TOKEN in .env");
   }
 
-  const client = new MongoClient(URI);
-  await client.connect();
+  const compressors = (process.env.MONGODB_COMPRESSORS ?? "zlib").split(",").map(v => v.trim()).filter(v => v && v !== "none");
+  const client = new MongoClient(URI, {
+    ...(compressors.length ? { compressors } : {}),
+    maxPoolSize: Number(process.env.MONGODB_MAX_POOL || 20),
+    minPoolSize: 2, // keep connections warm so the first request after idle isn't slow
+    maxIdleTimeMS: 5 * 60 * 1000,
+    monitorCommands: true,
+  });
+  instrumentMongo(client);
+  await client.connect(); // connect() already verifies the server is reachable
 
   const database = client.db(process.env.MONGODB_DB || "test");
-  await database.command({ ping: 1 });
   console.log("Connected to MongoDB");
 
   const collections = Object.fromEntries(
@@ -405,13 +426,26 @@ async function start() {
     cookieAttrs: `SameSite=${COOKIE_SAMESITE}${COOKIE_SECURE ? "; Secure" : ""}`,
     trustProxy: process.env.TRUST_PROXY === "true",
   });
-  await adminAuth.setup();
+  // Index creation for every module runs in parallel; it is awaited before seeding and migrations.
+  const setups = [adminAuth.setup()];
 
   // Lets a retried website enrollment find the record it already created.
-  await collections.enrollments.createIndex(
-    { submission_id: 1 },
-    { unique: true, partialFilterExpression: { submission_id: { $type: "string" } } }
-  );
+  // Plus the lookups made on almost every request: sessions, students, enrollments. Built in parallel.
+  setups.push(Promise.all([
+    collections.enrollments.createIndex(
+      { submission_id: 1 },
+      { unique: true, partialFilterExpression: { submission_id: { $type: "string" } } }
+    ),
+    ...[
+      [collections.student_sessions, { sessionHash: 1 }],
+      [collections.students, { studentId: 1 }],
+      [collections.students, { email: 1 }],
+      [collections.students, { assignedCourseIds: 1 }],
+      [collections.enrollments, { studentId: 1 }],
+      [collections.courses, { id: 1 }],
+      [collections.courses, { slug: 1 }],
+    ].map(([c, keys]) => c.createIndex(keys).catch(error => console.warn(`Index ${c.collectionName} ${JSON.stringify(keys)}: ${error.message}`))),
+  ]));
 
   // Sends the HR email for a saved enrollment and records the outcome on the enrollment.
   async function notifyHr(enrollment) {
@@ -446,9 +480,12 @@ async function start() {
       return { error: "Please log in" };
     }
 
-    const session = await collections.student_sessions.findOne({
-      sessionHash: hashSessionId(sessionId)
-    });
+    // One round trip for the session and its student.
+    const [session] = await collections.student_sessions.aggregate([
+      { $match: { sessionHash: hashSessionId(sessionId) } },
+      { $limit: 1 },
+      { $lookup: { from: "students", localField: "studentId", foreignField: "studentId", as: "student" } },
+    ]).toArray();
 
     if (!session || new Date(session.expiresAt).getTime() <= Date.now()) {
       if (session) {
@@ -459,10 +496,7 @@ async function start() {
       return { error: "Session expired. Please log in again." };
     }
 
-    const student = await collections.students.findOne({
-      studentId: session.studentId,
-      status: "active"
-    });
+    const student = (session.student ?? []).find(s => s.status === "active") ?? null;
 
     if (!student) {
       await collections.student_sessions.deleteOne({ id: session.id });
@@ -473,30 +507,46 @@ async function start() {
     return { student };
   }
 
-  const lms = createLms({
-    collections, send, readBody, isObject, isAdmin, getSessionStudent, assignedCourseIds
-  });
-  await lms.setup();
+  // Kept as an object so the learning module can add its certificate requirements below.
+  const lmsCtx = { collections, send, readBody, isObject, isAdmin, getSessionStudent, assignedCourseIds };
+  const lms = createLms(lmsCtx);
+  setups.push(lms.setup());
+
+  // Students' own Cloudinary accounts (encrypted; outside TABLES so the generic routes can't reach it).
+  collections.student_cloud_credentials = database.collection("student_cloud_credentials");
+  const studentCloud = createStudentCloud({ collections, send, readBody, isObject, getSessionStudent });
+  setups.push(studentCloud.setup());
 
   const tasks = createTasks({
-    collections, send, readBody, isObject, isAdmin, getSessionStudent, assignedCourseIds
+    collections, send, readBody, isObject, isAdmin, getSessionStudent, assignedCourseIds,
+    studentCloudinary: studentCloud.credentialsFor,
   });
-  await tasks.setup();
+  setups.push(tasks.setup());
+
+  // Learning videos and MCQ assessments (own collections, outside the generic /api/:table routes).
+  for (const name of LEARNING_TABLES) collections[name] = database.collection(name);
+  const learning = createLearning({
+    collections, send, readBody, isObject, isAdmin, getSessionStudent, assignedCourseIds,
+    getSettings: tasks.peer.getSettings, addPoints: tasks.peer.addPoints, storage: createLocalStorage(),
+  });
+  setups.push(learning.setup());
+  lmsCtx.learningRequirements = learning.requirementsFor;
+  await Promise.all(setups);
 
   // Seed each collection only when it is empty.
   const seed = JSON.parse(fs.readFileSync(SEED, "utf8"));
-  for (const table of TABLES) {
+  await Promise.all(TABLES.filter(table => seed[table]?.length).map(async table => {
     const collection = collections[table];
-    if (await collection.countDocuments() === 0) {
+    if (!(await collection.findOne({}, { projection: { _id: 1 } }))) {
       const now = new Date().toISOString();
-      const rows = (seed[table] ?? []).map(row => ({
+      const rows = seed[table].map(row => ({
         ...row,
         id: row.id ?? crypto.randomUUID(),
         created_at: row.created_at ?? now
       }));
-      if (rows.length) await collection.insertMany(rows);
+      await collection.insertMany(rows);
     }
-  }
+  }));
 
   // One-time creation of the Full Stack (MERN) course, its task curriculum and "Coming Soon" courses.
   await tasks.migrate();
@@ -550,7 +600,7 @@ async function start() {
     return "";
   }
 
-  const server = http.createServer(async (req, res) => {
+  const handleRequest = async (req, res) => {
    
 
     const url = new URL(req.url, "http://localhost");
@@ -568,7 +618,7 @@ async function start() {
     if (origin) {
       res.setHeader("Access-Control-Allow-Origin", origin);
       res.setHeader("Access-Control-Allow-Credentials", "true");
-      res.setHeader("Access-Control-Allow-Headers", "Content-Type,x-admin-token");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type,x-admin-token,x-file-name");
       res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
       res.setHeader("Vary", "Origin");
     }
@@ -584,6 +634,8 @@ async function start() {
     try {
       req.s2sAdminSession = await adminAuth.resolve(req);
       if (await adminAuth.handle(req, res, parts, isAdmin)) return;
+      if (await studentCloud.handle(req, res, parts)) return;
+      if (await learning.handle(req, res, parts)) return;
       if (await tasks.handle(req, res, parts)) return;
       if (await lms.handle(req, res, parts)) return;
     } catch (error) {
@@ -1043,17 +1095,15 @@ return send(
           // Keep the order in which the admin assigned the courses.
           const byId = new Map(courses.map(course => [course.id, course]));
 
-          const cards = [];
-          for (const course of courseIds.map(value => byId.get(value)).filter(Boolean)) {
-            const status = await lms.completionStatus(course, student.studentId);
-            cards.push({
-              ...courseCard(course),
-              progress: status.progress,
-              totalLessons: status.totalLessons,
-              totalTasks: status.totalTasks,
-              approvedTasks: status.approvedTasks
-            });
-          }
+          const list = courseIds.map(value => byId.get(value)).filter(Boolean);
+          const statuses = await Promise.all(list.map(course => lms.completionStatus(course, student.studentId, student)));
+          const cards = list.map((course, i) => ({
+            ...courseCard(course),
+            progress: statuses[i].progress,
+            totalLessons: statuses[i].totalLessons,
+            totalTasks: statuses[i].totalTasks,
+            approvedTasks: statuses[i].approvedTasks
+          }));
 
           return send(res, 200, { courses: cards });
         }
@@ -1079,10 +1129,16 @@ return send(
           .toArray();
 
         const batches = [];
+        const batchIds = [...new Set(enrollments.map(e => e.batch_id))];
+        const found = batchIds.length
+          ? await Promise.all([...BATCH_TABLES].map(async table => [table, await collections[table].find({ id: { $in: batchIds } }).toArray()]))
+          : [];
+        const batchById = new Map(found.flatMap(([table, rows]) => rows.map(row => [row.id, { table, batch: row }])));
 
         for (const enrollment of enrollments) {
           for (const table of BATCH_TABLES) {
-            const batch = await collections[table].findOne({ id: enrollment.batch_id });
+            const hit = batchById.get(enrollment.batch_id);
+            const batch = hit?.table === table ? hit.batch : null;
 
             if (batch && batch.course === course.title) {
               batches.push({
@@ -1103,8 +1159,10 @@ return send(
         }
 
         const { _id, published, curriculum, completion, ...details } = course;
-        const status = await lms.completionStatus(course, student.studentId);
-        const certificate = await collections.certificates.findOne({ studentId: student.studentId, course_id: course.id });
+        const [status, certificate] = await Promise.all([
+          lms.completionStatus(course, student.studentId, student),
+          collections.certificates.findOne({ studentId: student.studentId, course_id: course.id }),
+        ]);
 
         return send(res, 200, {
           course: {
@@ -1687,7 +1745,15 @@ if (
             : send(res, 404, { error: "not found" });
         }
 
-        const rows = (await collection.find({}).toArray())
+        const filter = {};
+        const options = {};
+        if (table === "course_tasks") {
+          const courseFilter = url.searchParams.get("course_id");
+          if (courseFilter) filter.course_id = courseFilter;
+          // The admin list doesn't need each task's long English/Hinglish explanation.
+          if (url.searchParams.get("fields") === "summary") options.projection = { guide: 0 };
+        }
+        const rows = (await collection.find(filter, options).toArray())
           .map(clean)
           .filter(row => visibleTo(admin, table, row))
           .map(row => publicView(admin, table, row))
@@ -1816,7 +1882,11 @@ if (
         error: error.message === "too large" ? "request too large" : "server error"
       });
     }
-  });
+  };
+
+  const server = http.createServer((req, res) => track(req, res, handleRequest));
+  // Keep-alive connections from browsers and proxies are reused instead of reopened.
+  server.keepAliveTimeout = 65_000;
 
   server.listen(PORT, () => {
     console.log(`API running at http://localhost:${PORT}`);

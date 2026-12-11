@@ -71,7 +71,7 @@ const cleanLines = value =>
 
 /** Detailed explanation of a task: extra English sections and a full Hinglish version. */
 export function normalizeGuide(guide) {
-  const g = guide && typeof guide === "object" ? guide : {};
+  const g  =guide && typeof guide=== "object" ? guide: {};
   const en = g.en && typeof g.en === "object" ? g.en : {};
   const hi = g.hi && typeof g.hi === "object" ? g.hi : {};
   return {
@@ -220,15 +220,17 @@ function taskView(task, sub, startDate, extra = {}) {
     title: task.title,
     topic: task.topic ?? "",
     description: task.description ?? "",
-    instructions: task.instructions ?? [],
-    expected_output: task.expected_output ?? "",
+    // Steps and expected output come with the full task (detail route / after an action), not in lists.
+    ...(extra.withGuide ? { instructions: task.instructions ?? [], expected_output: task.expected_output ?? "" } : {}),
     difficulty: task.difficulty ?? "Beginner",
     due_date: due,
     overdue: !!due && due < dateOnly(Date.now()) && !HANDED_IN.includes(status),
     requirements: { ...(task.requirements ?? {}), screenshots: task.requirements?.screenshots ?? (task.type === "daily" ? "required" : "optional") },
     status,
     submission: submissionView(sub),
-    guide: task.type === "daily" || task.guide ? guideView(task, extra.maxShots ?? 5) : null,
+    // Lists leave the guide out (it is large); the task detail route includes it.
+    guide: extra.withGuide && (task.type === "daily" || task.guide) ? guideView(task, extra.maxShots ?? 5) : null,
+    has_guide: task.type === "daily" || !!task.guide,
     peer: extra.peer ?? null,
     peer_review: !!extra.peerApplies,
     // Students who stay on the original 8-week plan may do the newer tasks, but they don't count.
@@ -285,22 +287,27 @@ export function createTasks(ctx) {
   };
 
   async function setup() {
-    await peer.setup();
-    await collections.course_tasks.createIndex({ course_id: 1, type: 1, week: 1, day: 1 });
-    await collections.task_submissions.createIndex({ task_id: 1, studentId: 1 }, { unique: true });
-    // Curriculum tasks have a stable seed_key, so a migration can never insert the same task twice.
-    await collections.course_tasks.createIndex(
-      { course_id: 1, seed_key: 1 },
-      { unique: true, partialFilterExpression: { seed_key: { $type: "string" } } }
-    );
-    await collections.task_submissions.createIndex({ course_id: 1, status: 1 });
+    await Promise.all([
+      peer.setup(),
+      collections.course_tasks.createIndex({ course_id: 1, type: 1, week: 1, day: 1 }),
+      collections.task_submissions.createIndex({ task_id: 1, studentId: 1 }, { unique: true }),
+      // Curriculum tasks have a stable seed_key, so a migration can never insert the same task twice.
+      collections.course_tasks.createIndex(
+        { course_id: 1, seed_key: 1 },
+        { unique: true, partialFilterExpression: { seed_key: { $type: "string" } } }
+      ),
+      collections.task_submissions.createIndex({ course_id: 1, status: 1 }),
+    ]);
   }
 
   /**
    * One-time setup of the Full Stack (MERN) course, its curriculum and the "Coming Soon" courses.
    * Recorded in lms_migrations so it never runs again and never overwrites admin edits.
    */
+  let migrationsDone = new Set();
   async function migrate() {
+    // One query for which migrations already ran (each used to check separately).
+    migrationsDone = new Set((await collections.lms_migrations.find({}, { projection: { id: 1 } }).toArray()).map(m => m.id));
     await migrateV1();
     await migrateGuides();
     await migrateSixMonths();
@@ -308,7 +315,7 @@ export function createTasks(ctx) {
 
   async function migrateV1() {
     const key = "fullstack-mern-v1";
-    if (await collections.lms_migrations.findOne({ id: key })) return;
+    if (migrationsDone.has(key)) return;
     const now = new Date().toISOString();
 
     let course = await collections.courses.findOne({ slug: FULLSTACK_SLUG });
@@ -341,7 +348,7 @@ export function createTasks(ctx) {
    */
   async function migrateGuides() {
     const key = "fullstack-mern-v2-guides";
-    if (await collections.lms_migrations.findOne({ id: key })) return;
+    if (migrationsDone.has(key)) return;
     const course = await collections.courses.findOne({ slug: FULLSTACK_SLUG });
     if (course) {
       const ops = [];
@@ -367,7 +374,7 @@ export function createTasks(ctx) {
    */
   async function migrateSixMonths() {
     const key = "fullstack-mern-v3-6-months";
-    if (await collections.lms_migrations.findOne({ id: key })) return;
+    if (migrationsDone.has(key)) return;
     const now = new Date().toISOString();
     const course = await collections.courses.findOne({ slug: FULLSTACK_SLUG });
     if (!course) {
@@ -475,8 +482,14 @@ export function createTasks(ctx) {
     return { student, course };
   }
 
-  const publishedTasks = courseId =>
-    collections.course_tasks.find({ course_id: courseId, published: { $ne: false } }).toArray();
+  // The long English/Hinglish guide, steps and expected output are only sent when one task is opened
+  // (see the task detail route); lists stay small.
+  const LIST_FIELDS = { projection: { guide: 0, instructions: 0, expected_output: 0 } };
+  const COUNT_FIELDS = { projection: { id: 1, type: 1, week: 1, day: 1, order: 1, title: 1, plan_8_week: 1 } };
+  /** Newer tasks are optional for a student kept on the original 8-week plan. */
+  const isOptional = (task, student, courseId) => planOf(student, courseId) === LEGACY_PLAN && task.plan_8_week !== true;
+  const publishedTasks = (courseId, options = LIST_FIELDS) =>
+    collections.course_tasks.find({ course_id: courseId, published: { $ne: false } }, options).toArray();
 
   async function studentSubs(studentId, courseId) {
     return new Map(
@@ -497,10 +510,10 @@ export function createTasks(ctx) {
         const ok = await studentTaskCourse(req, res, c);
         if (!ok) return true;
         await peer.sweep();
-        const startDate = await startDateFor(ok.student, c);
-        const tasks = (await publishedTasks(c)).sort(sortTasks);
-        const subs = await studentSubs(ok.student.studentId, c);
-        const settings = await peer.getSettings();
+        const [startDate, taskList, subs, settings] = await Promise.all([
+          startDateFor(ok.student, c), publishedTasks(c), studentSubs(ok.student.studentId, c), peer.getSettings(),
+        ]);
+        const tasks = taskList.sort(sortTasks);
         const peerInfo = await peer.authorPeerInfo([...subs.values()].filter(s => s.submitted_at));
         const counted = planTasks(tasks, ok.student, c);
         const countedIds = new Set(counted.map(t => t.id));
@@ -521,6 +534,26 @@ export function createTasks(ctx) {
         }), true;
       }
 
+      // GET /api/student/courses/:cid/tasks/:tid — one task with its steps and full English/Hinglish guide
+      if (e && parts.length === 7 && method === "GET") {
+        const ok = await studentTaskCourse(req, res, c);
+        if (!ok) return true;
+        const [task, startDate, sub, settings] = await Promise.all([
+          collections.course_tasks.findOne({ id: e, course_id: c, published: { $ne: false } }),
+          startDateFor(ok.student, c),
+          collections.task_submissions.findOne({ task_id: e, studentId: ok.student.studentId }),
+          peer.getSettings(),
+        ]);
+        if (!task) return send(res, 404, { error: "Task not found" }), true;
+        return send(res, 200, {
+          task: taskView(task, sub, startDate, {
+            maxShots: settings.screenshots.max_count, peerApplies: peer.peerApplies(task, settings), withGuide: true,
+            peer: sub?.submitted_at ? (await peer.authorPeerInfo([sub])).get(sub.id) ?? null : null,
+            optional: isOptional(task, ok.student, c),
+          }),
+        }), true;
+      }
+
       if (e && parts.length === 8 && method === "POST" && ["start", "submission", "upload-signature", "screenshot-links"].includes(f)) {
         const ok = await studentTaskCourse(req, res, c);
         if (!ok) return true;
@@ -532,7 +565,7 @@ export function createTasks(ctx) {
         const settings = await peer.getSettings();
         const peerTask = peer.peerApplies(task, settings);
         const viewExtra = async saved => ({
-          maxShots: settings.screenshots.max_count, peerApplies: peerTask,
+          maxShots: settings.screenshots.max_count, peerApplies: peerTask, withGuide: true, optional: isOptional(task, ok.student, c),
           peer: saved?.submitted_at ? (await peer.authorPeerInfo([saved])).get(saved.id) ?? null : null,
         });
         const current = await collections.task_submissions.findOne({ task_id: e, studentId });
@@ -540,12 +573,14 @@ export function createTasks(ctx) {
 
         // POST .../tasks/:tid/upload-signature — short-lived credentials for one direct upload (no secrets returned)
         if (f === "upload-signature") {
-          const provider = peer.activeProvider(settings);
-          if (provider === "none") return send(res, 503, { error: "Direct upload is not set up. Use GitHub screenshot links instead." }), true;
+          // The student's own Cloudinary account first (from their profile), otherwise the platform's.
+          const own = ctx.studentCloudinary ? await ctx.studentCloudinary(studentId) : null;
+          const provider = own ? "cloudinary" : peer.activeProvider(settings);
+          if (provider === "none") return send(res, 503, { error: "Set up your Cloudinary account in your profile to upload screenshots.", code: "cloudinary_not_configured" }), true;
           if (lockedReason) return send(res, 409, { error: lockedReason }), true;
-          if (rateLimited(studentId)) return send(res, 429, { error: "Too many uploads in a short time. Please wait a while." }), true;
+          if (rateLimited(studentId, 120)) return send(res, 429, { error: "Too many uploads in a short time. Please wait a while." }), true;
           return send(res, 200, {
-            ...uploadSignature(provider, peer.uploadFolder(studentId, task.id)),
+            ...uploadSignature(provider, peer.uploadFolder(studentId, task.id), own),
             max_size_mb: settings.screenshots.max_size_mb, max_count: settings.screenshots.max_count, formats: ["jpg", "jpeg", "png", "webp"],
           }), true;
         }
@@ -804,9 +839,11 @@ export function createTasks(ctx) {
       if (!adminOnly()) return true;
       const courseId = new URL(req.url, "http://localhost").searchParams.get("course_id") ?? "";
       if (!isId(courseId)) return send(res, 400, { error: "Choose a course" }), true;
-      const tasks = await publishedTasks(courseId);
-      const students = await collections.students.find({ assignedCourseIds: courseId }).toArray();
-      const subs = await collections.task_submissions.find({ course_id: courseId }).toArray();
+      const [tasks, students, subs] = await Promise.all([
+        publishedTasks(courseId, COUNT_FIELDS),
+        collections.students.find({ assignedCourseIds: courseId }, { projection: { passwordHash: 0 } }).toArray(),
+        collections.task_submissions.find({ course_id: courseId }, { projection: { task_id: 1, studentId: 1, status: 1, submitted_at: 1, started_at: 1 } }).toArray(),
+      ]);
       const rows = students.map(s => {
         const mine = subs.filter(x => x.studentId === s.studentId);
         const summary = summarize(planTasks(tasks, s, courseId), new Map(mine.map(x => [x.task_id, x])));
@@ -823,5 +860,5 @@ export function createTasks(ctx) {
     return peer.handle(req, res, parts);
   }
 
-  return { setup, migrate, handle };
+  return { setup, migrate, handle, peer };
 }

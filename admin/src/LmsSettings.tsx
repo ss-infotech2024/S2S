@@ -116,6 +116,20 @@ export default function LmsSettings() {
           <label className="check"><input type="checkbox" checked={s.weekly.allow_bulk_approval} onChange={(e) => set("weekly", "allow_bulk_approval", e.target.checked)} />Allow bulk approval in Weekly Verification</label>
         </section>
 
+        <section className="lms-box">
+          <h3>Videos &amp; MCQs</h3>
+          <p className="crm-none">Watch time is measured on the server, so skipping to the end doesn't count. Every reward is given once.</p>
+          <div className="fgrid">
+            <Num label="Points for completing a video" value={s.learning.video_points} onChange={(n) => set("learning", "video_points", n)} />
+            <Num label="Required watch percentage" min={10} max={100} value={s.learning.video_watch_percent} onChange={(n) => set("learning", "video_watch_percent", n)} hint="A video counts as completed at this share of its length." />
+            <Num label="Default points per practice question" value={s.learning.practice_points} onChange={(n) => set("learning", "practice_points", n)} hint="Each question can override this in MCQ Management." />
+            <Num label="Points per correct final answer" value={s.learning.final_points_per_correct} onChange={(n) => set("learning", "final_points_per_correct", n)} hint="Given once per question, the first time it is answered correctly." />
+          </div>
+          <label className="check"><input type="checkbox" checked={s.learning.video_mandatory} onChange={(e) => set("learning", "video_mandatory", e.target.checked)} />Video completion is mandatory (later items in a module unlock after the videos before them, and all videos are needed for the certificate)</label>
+          <label className="check"><input type="checkbox" checked={s.learning.final_required_for_certificate} onChange={(e) => set("learning", "final_required_for_certificate", e.target.checked)} />Passing the final assessment is required for the certificate</label>
+          <p className="crm-none">Final assessments always allow {s.learning.final_max_attempts} attempts, at least {s.learning.final_gap_hours} hours apart (server time).</p>
+        </section>
+
         <div className="row"><button className="primary" disabled={busy}>Save settings</button></div>
       </form>
       {toast && <div className="toast" role="status">{toast}</div>}

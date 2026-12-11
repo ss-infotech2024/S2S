@@ -252,6 +252,60 @@ export const deleteRow = async (t: string, id: string): Promise<void> => {
   if (!API) return localDelete(t, id);
   await call(`${t}/${id}`, { method: "DELETE" });
 };
+/* ---------- Learning: videos and MCQ assessments ---------- */
+export type LearningItem = Row & { id: string; kind: "video" | "practice" | "final"; week: number; module: string; order: number; title: string; published: boolean };
+export const apiUrl = (path: string) => `${(API ?? "").replace(/\/$/, "")}${path}`;
+export const listLearning = async (courseId: string): Promise<{ items: LearningItem[] }> => { needApi(); return call(`admin/learning?${qs({ course_id: courseId })}`); };
+export const saveVideo = async (v: Row): Promise<LearningItem> => {
+  needApi();
+  return v.id
+    ? call(`admin/learning/videos/${v.id}`, { method: "PUT", body: JSON.stringify(v) })
+    : call("admin/learning/videos", { method: "POST", body: JSON.stringify(v) });
+};
+export const deleteVideo = async (id: string) => { needApi(); return call(`admin/learning/videos/${id}`, { method: "DELETE" }); };
+export const saveAssessment = async (a: Row): Promise<LearningItem> => {
+  needApi();
+  return a.id
+    ? call(`admin/learning/assessments/${a.id}`, { method: "PUT", body: JSON.stringify(a) })
+    : call("admin/learning/assessments", { method: "POST", body: JSON.stringify(a) });
+};
+export const deleteAssessment = async (id: string) => { needApi(); return call(`admin/learning/assessments/${id}`, { method: "DELETE" }); };
+export const reorderLearning = async (courseId: string, items: string[]) => { needApi(); return call("admin/learning/reorder", { method: "POST", body: JSON.stringify({ course_id: courseId, items }) }); };
+export const learningResults = async (q: { course_id?: string; assessment_id?: string }): Promise<Row[]> => { needApi(); return call(`admin/learning/results?${qs(q)}`); };
+export const learningProgress = async (courseId: string): Promise<{ videos_total: number; students: Row[] }> => { needApi(); return call(`admin/learning/progress?${qs({ course_id: courseId })}`); };
+
+/**
+ * Streams a video or thumbnail file to the API (raw body, not base64) with upload progress.
+ * Resolves with the updated video; rejects with the server's message.
+ */
+export function uploadLearningFile(videoId: string, kind: "file" | "thumbnail", file: File, onProgress: (pct: number) => void): { promise: Promise<LearningItem>; abort: () => void } {
+  needApi();
+  const xhr = new XMLHttpRequest();
+  const promise = new Promise<LearningItem>((resolve, reject) => {
+    xhr.open("POST", apiUrl(`/api/admin/learning/videos/${videoId}/${kind}`));
+    xhr.withCredentials = true;
+    xhr.setRequestHeader("Content-Type", file.type);
+    xhr.setRequestHeader("x-file-name", encodeURIComponent(file.name));
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(Math.round((e.loaded / e.total) * 100));
+    xhr.onerror = () => reject(new Error("Network error — the upload was interrupted. Try again."));
+    xhr.onabort = () => reject(new Error("Upload cancelled."));
+    xhr.onload = () => {
+      let body: Row = {};
+      try { body = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
+      if (xhr.status === 401) window.dispatchEvent(new Event(SIGNED_OUT));
+      if (xhr.status >= 200 && xhr.status < 300) resolve(body as LearningItem);
+      else reject(new Error(body.error || `Upload failed (HTTP ${xhr.status}).`));
+    };
+    xhr.send(file);
+  });
+  return { promise, abort: () => xhr.abort() };
+}
+
+/** A course's tasks without their long English/Hinglish explanations (open one with getRow for the full task). */
+export const listCourseTasks = async (courseId: string): Promise<Row[]> => {
+  if (!API) return read("course_tasks").filter((t) => t.course_id === courseId);
+  return call(`course_tasks?${qs({ course_id: courseId, fields: "summary" })}`);
+};
 export const getRow = async (t: string, id: string): Promise<Row | null> =>
   API ? call(`${t}/${id}`).catch(() => null) : (read(t).find((r) => r.id === id) ?? null);
 export const deleteMany = async (t: string, ids: string[]): Promise<void> => {
