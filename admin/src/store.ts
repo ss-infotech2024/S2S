@@ -275,16 +275,16 @@ export const learningResults = async (q: { course_id?: string; assessment_id?: s
 export const learningProgress = async (courseId: string): Promise<{ videos_total: number; students: Row[] }> => { needApi(); return call(`admin/learning/progress?${qs({ course_id: courseId })}`); };
 
 /**
- * Streams a video or thumbnail file to the API (raw body, not base64) with upload progress.
- * Resolves with the updated video; rejects with the server's message.
+ * Streams a file to the API (raw body, not base64) with upload progress.
+ * Resolves with the server's JSON; rejects with the server's message.
  */
-export function uploadLearningFile(videoId: string, kind: "file" | "thumbnail", file: File, onProgress: (pct: number) => void): { promise: Promise<LearningItem>; abort: () => void } {
+function rawUpload<T>(path: string, file: File, onProgress: (pct: number) => void): { promise: Promise<T>; abort: () => void } {
   needApi();
   const xhr = new XMLHttpRequest();
-  const promise = new Promise<LearningItem>((resolve, reject) => {
-    xhr.open("POST", apiUrl(`/api/admin/learning/videos/${videoId}/${kind}`));
+  const promise = new Promise<T>((resolve, reject) => {
+    xhr.open("POST", apiUrl(path));
     xhr.withCredentials = true;
-    xhr.setRequestHeader("Content-Type", file.type);
+    xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
     xhr.setRequestHeader("x-file-name", encodeURIComponent(file.name));
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(Math.round((e.loaded / e.total) * 100));
     xhr.onerror = () => reject(new Error("Network error — the upload was interrupted. Try again."));
@@ -293,13 +293,88 @@ export function uploadLearningFile(videoId: string, kind: "file" | "thumbnail", 
       let body: Row = {};
       try { body = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
       if (xhr.status === 401) window.dispatchEvent(new Event(SIGNED_OUT));
-      if (xhr.status >= 200 && xhr.status < 300) resolve(body as LearningItem);
+      if (xhr.status >= 200 && xhr.status < 300) resolve(body as T);
       else reject(new Error(body.error || `Upload failed (HTTP ${xhr.status}).`));
     };
     xhr.send(file);
   });
   return { promise, abort: () => xhr.abort() };
 }
+
+/** Streams a video or thumbnail file; resolves with the updated video. */
+export const uploadLearningFile = (videoId: string, kind: "file" | "thumbnail", file: File, onProgress: (pct: number) => void) =>
+  rawUpload<LearningItem>(`/api/admin/learning/videos/${videoId}/${kind}`, file, onProgress);
+
+/* ---------- Video resources ---------- */
+export type ResourceType = "pdf" | "ppt" | "doc" | "excel" | "zip" | "image" | "website" | "github" | "docs" | "other";
+export type VideoResource = {
+  id: string; video_id: string; title: string; description: string; type: ResourceType; type_label: string;
+  source: "file" | "link"; order: number; url: string | null; pending?: boolean; preview: "pdf" | "image" | null;
+  file: { name: string; size: number; ext: string; mime: string; uploaded_at: string } | null; file_url: string | null;
+};
+/** Mirrors RESOURCE_TYPES in backend/server/videoCommunity.js. `ext` null = link only. */
+export const RESOURCE_TYPES: { value: ResourceType; label: string; ext: string[] | null }[] = [
+  { value: "pdf", label: "PDF", ext: ["pdf"] },
+  { value: "ppt", label: "Presentation (PPT / PPTX)", ext: ["ppt", "pptx"] },
+  { value: "doc", label: "Word document (DOC / DOCX)", ext: ["doc", "docx"] },
+  { value: "excel", label: "Spreadsheet (XLS / XLSX / CSV)", ext: ["xls", "xlsx", "csv"] },
+  { value: "zip", label: "ZIP archive", ext: ["zip"] },
+  { value: "image", label: "Image (JPG / PNG / WebP)", ext: ["jpg", "jpeg", "png", "webp"] },
+  { value: "website", label: "Website link", ext: null },
+  { value: "github", label: "GitHub repository", ext: null },
+  { value: "docs", label: "Documentation link", ext: null },
+  { value: "other", label: "Other material", ext: ["pdf", "doc", "docx", "ppt", "pptx", "xls", "xlsx", "csv", "txt", "zip", "png", "jpg", "jpeg", "webp"] },
+];
+export const listVideoResources = async (videoId: string): Promise<VideoResource[]> => { needApi(); return call(`admin/learning/videos/${videoId}/resources`); };
+export const saveVideoResource = async (videoId: string, r: Row): Promise<VideoResource> => {
+  needApi();
+  return r.id
+    ? call(`admin/learning/resources/${r.id}`, { method: "PUT", body: JSON.stringify(r) })
+    : call(`admin/learning/videos/${videoId}/resources`, { method: "POST", body: JSON.stringify(r) });
+};
+export const deleteVideoResource = async (id: string) => { needApi(); return call(`admin/learning/resources/${id}`, { method: "DELETE" }); };
+export const reorderVideoResources = async (videoId: string, items: string[]) => {
+  needApi();
+  return call(`admin/learning/videos/${videoId}/resources/reorder`, { method: "POST", body: JSON.stringify({ items }) });
+};
+export const uploadResourceFile = (resourceId: string, file: File, onProgress: (pct: number) => void) =>
+  rawUpload<VideoResource>(`/api/admin/learning/resources/${resourceId}/file`, file, onProgress);
+/** Opens an uploaded resource (admin session cookie) in a new tab, or downloads it. */
+export const openResourceFile = async (r: VideoResource, download = false) => {
+  needApi();
+  const res = await fetch(apiUrl(`${r.file_url}&download=${download ? 1 : 0}`), { credentials: "include" });
+  if (res.status === 401) window.dispatchEvent(new Event(SIGNED_OUT));
+  if (!res.ok) throw new Error(res.status === 404 ? "File not found" : `API ${res.status}`);
+  const href = URL.createObjectURL(await res.blob());
+  if (download || !r.preview) {
+    const a = document.createElement("a");
+    a.href = href;
+    a.download = r.file?.name || r.title;
+    a.click();
+  } else window.open(href, "_blank", "noopener");
+  setTimeout(() => URL.revokeObjectURL(href), 60000);
+};
+
+/* ---------- Video comment moderation ---------- */
+export type CommentStatus = "visible" | "hidden" | "deleted";
+export type ModeratedComment = {
+  id: string; body: string; status: CommentStatus; parent_id: string | null; parent_excerpt: string | null;
+  like_count: number; reply_count: number; report_count: number; created_at: string; edited_at: string | null; hidden_reason: string;
+  author: { studentId: string; name: string; email: string };
+  video: { id: string; title: string; week: number | null; module: string };
+  course: { id: string; title: string };
+  reports: { id: string; reason: string; details: string; by: string; created_at: string }[];
+};
+export const listVideoComments = async (q: { course_id?: string; video_id?: string; status?: string; q?: string; offset?: number; limit?: number }):
+  Promise<{ total: number; counts: { reported: number; hidden: number }; next_offset: number | null; items: ModeratedComment[] }> => {
+  needApi();
+  return call(`admin/video-comments?${qs(q)}`);
+};
+export const moderateComment = async (id: string, action: "hide" | "restore" | "dismiss_reports", reason = "") => {
+  needApi();
+  return call(`admin/video-comments/${id}`, { method: "PATCH", body: JSON.stringify({ action, reason }) });
+};
+export const deleteVideoComment = async (id: string) => { needApi(); return call(`admin/video-comments/${id}`, { method: "DELETE" }); };
 
 /** A course's tasks without their long English/Hinglish explanations (open one with getRow for the full task). */
 export const listCourseTasks = async (courseId: string): Promise<Row[]> => {

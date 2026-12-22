@@ -19,6 +19,7 @@ import LmsSettings from "./LmsSettings";
 import VideoManagement from "./VideoManagement";
 import McqManagement from "./McqManagement";
 import AssessmentResults from "./AssessmentResults";
+import VideoComments from "./VideoComments";
 
 // With a backend (VITE_API_URL set) the login is checked by the server and the session is an HttpOnly cookie.
 // The VITE_ADMIN_* values are only used by the browser-only demo mode; the build drops them when VITE_API_URL is set.
@@ -140,6 +141,7 @@ export default function App() {
             <Route path="/lms-settings" element={<LmsSettings />} />
             <Route path="/videos" element={<VideoManagement />} />
             <Route path="/mcqs" element={<McqManagement />} />
+            <Route path="/video-comments" element={<VideoComments />} />
             <Route path="/assessment-results" element={<AssessmentResults />} />
             <Route path="/:name" element={<ResourcePage />} />
           </Routes>

@@ -28,6 +28,7 @@ import SetPassword from "./pages/SetPassword";
 import ProtectedStudentRoute from "./components/ProtectedStudentRoute";
 import StudentDashboard from "./pages/StudentDashboard";
 import StudentCourse from "./pages/StudentCourse";
+import StudentVideo from "./pages/StudentVideo";
 import StudentProfile from "./pages/StudentProfile";
 import VerifyCertificate from "./pages/VerifyCertificate";
 
@@ -94,6 +95,14 @@ const App = () => (
     element={
       <ProtectedStudentRoute>
         <StudentCourse />
+      </ProtectedStudentRoute>
+    }
+  />
+  <Route
+    path="/student-dashboard/courses/:courseId/videos/:videoId"
+    element={
+      <ProtectedStudentRoute>
+        <StudentVideo />
       </ProtectedStudentRoute>
     }
   />

@@ -1,4 +1,4 @@
-// File storage for learning videos and thumbnails.
+// File storage for learning videos, thumbnails and video resources.
 //
 // Local disk today (LEARNING_STORAGE_DIR, default ./uploads/learning); the interface — put / stat /
 // read / remove by key — is what a cloud/CDN driver would implement later, so routes never touch paths.
@@ -13,8 +13,23 @@ export class StorageError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
 }
 
+const isZip = b => b.length >= 4 && b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04;
+const isOle = b => b.length >= 4 && b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0; // legacy .doc/.xls/.ppt
+const isText = b => b.length > 0 && !b.includes(0);
+
 /** Signatures of the formats we accept, checked on the first bytes (not trusting the Content-Type). */
 const SNIFFERS = {
+  // Video resources (learning materials)
+  "application/pdf": b => b.length >= 5 && b.toString("latin1", 0, 5) === "%PDF-",
+  "application/zip": isZip,
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": isZip,
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": isZip,
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": isZip,
+  "application/msword": isOle,
+  "application/vnd.ms-powerpoint": isOle,
+  "application/vnd.ms-excel": isOle,
+  "text/plain": isText,
+  "text/csv": isText,
   "video/mp4": b => b.length >= 12 && b.toString("latin1", 4, 8) === "ftyp",
   "video/webm": b => b.length >= 4 && b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3,
   "image/png": b => b.length >= 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),

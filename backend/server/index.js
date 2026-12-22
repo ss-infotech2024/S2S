@@ -18,6 +18,7 @@ import { createAdminAuth } from "./adminAuth.js";
 import { createStudentCloud } from "./studentCloud.js";
 import { createLearning, LEARNING_TABLES } from "./learning.js";
 import { createLocalStorage } from "./storage.js";
+import { createVideoCommunity, VIDEO_COMMUNITY_TABLES } from "./videoCommunity.js";
 
 const SESSION_COOKIE = "s2s_student_session";
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
@@ -525,11 +526,18 @@ async function start() {
 
   // Learning videos and MCQ assessments (own collections, outside the generic /api/:table routes).
   for (const name of LEARNING_TABLES) collections[name] = database.collection(name);
+  const learningStorage = createLocalStorage();
   const learning = createLearning({
     collections, send, readBody, isObject, isAdmin, getSessionStudent, assignedCourseIds,
-    getSettings: tasks.peer.getSettings, addPoints: tasks.peer.addPoints, storage: createLocalStorage(),
+    getSettings: tasks.peer.getSettings, addPoints: tasks.peer.addPoints, storage: learningStorage,
   });
   setups.push(learning.setup());
+
+  // Per-video resources, comments, likes and reports (same access gate as the video).
+  for (const name of VIDEO_COMMUNITY_TABLES) collections[name] = database.collection(name);
+  const videoCommunity = createVideoCommunity({ collections, send, readBody, isObject, isAdmin, getSessionStudent, storage: learningStorage, learning });
+  learning.hooks.videoDeleted = videoCommunity.removeForVideo;
+  setups.push(videoCommunity.setup());
   lmsCtx.learningRequirements = learning.requirementsFor;
   await Promise.all(setups);
 
@@ -631,10 +639,17 @@ async function start() {
       return res.end();
     }
 
+    // This process is API-only (the website and admin panel are deployed separately), so the root URL
+    // and /api/health answer with a status payload for browsers and the host's health checks.
+    if ((req.method === "GET" || req.method === "HEAD") && (url.pathname === "/" || url.pathname === "/api/health")) {
+      return send(res, 200, { status: "ok", service: "s2s-api" });
+    }
+
     try {
       req.s2sAdminSession = await adminAuth.resolve(req);
       if (await adminAuth.handle(req, res, parts, isAdmin)) return;
       if (await studentCloud.handle(req, res, parts)) return;
+      if (await videoCommunity.handle(req, res, parts)) return;
       if (await learning.handle(req, res, parts)) return;
       if (await tasks.handle(req, res, parts)) return;
       if (await lms.handle(req, res, parts)) return;
@@ -1888,8 +1903,9 @@ if (
   // Keep-alive connections from browsers and proxies are reused instead of reopened.
   server.keepAliveTimeout = 65_000;
 
-  server.listen(PORT, () => {
-    console.log(`API running at http://localhost:${PORT}`);
+  // Bind on all interfaces so the host's proxy (e.g. Render) can reach the port it assigns via PORT.
+  server.listen(PORT, "0.0.0.0", () => {
+    console.log(`API running on port ${PORT}`);
   });
 }
 

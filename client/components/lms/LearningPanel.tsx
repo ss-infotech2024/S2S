@@ -1,7 +1,8 @@
 // Videos & MCQs for a course: Week → Module → the admin's sequence of videos, practice MCQs and final
-// assessments. Videos resume where the student stopped and report progress to the server, which decides
-// completion and points. Practice MCQs allow unlimited tries; the final allows 3 attempts, 24h apart.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+// assessments. Each video opens on its own page (pages/StudentVideo.tsx: player, resources, comments);
+// MCQs open in a side sheet. Practice MCQs allow unlimited tries; the final allows 3 attempts, 24h apart.
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   AlertTriangle, Award, CheckCircle2, ChevronRight, CircleCheck, CircleX, Clock, Film, GraduationCap, ListChecks, Loader2, Lock, PlayCircle, RotateCcw, Trophy,
 } from "lucide-react";
@@ -12,7 +13,7 @@ import { cn } from "@/lib/utils";
 import {
   API, ApiError, studentFetch,
   type FinalAssessment, type FinalAttempt, type FinalResult, type FinalStatus, type LearningItem, type LearningResponse,
-  type PracticeAssessment, type PracticeQuestion, type VideoProgressResult,
+  type PracticeAssessment, type PracticeQuestion, videoPagePath,
 } from "@/lib/studentApi";
 
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -24,6 +25,7 @@ export default function LearningPanel({ courseId, onAuthError }: { courseId: str
   const [data, setData] = useState<LearningResponse | null>(null);
   const [error, setError] = useState("");
   const [open, setOpen] = useState<LearningItem | null>(null);
+  const navigate = useNavigate();
 
   const load = useCallback(() => {
     studentFetch<LearningResponse>(`/api/student/courses/${encodeURIComponent(courseId)}/learning`)
@@ -78,7 +80,7 @@ export default function LearningPanel({ courseId, onAuthError }: { courseId: str
             <div key={m.name} className="px-5 py-3">
               <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{m.name}</h3>
               <ol className="space-y-2">
-                {m.items.map((it, i) => <ItemRow key={it.id} item={it} index={i} onOpen={() => !it.locked && setOpen(it)} />)}
+                {m.items.map((it, i) => <ItemRow key={it.id} item={it} index={i} onOpen={() => !it.locked && (it.kind === "video" ? navigate(videoPagePath(courseId, it.id)) : setOpen(it))} />)}
               </ol>
             </div>
           ))}
@@ -87,7 +89,6 @@ export default function LearningPanel({ courseId, onAuthError }: { courseId: str
 
       <Sheet open={!!open} onOpenChange={(o) => { if (!o) { setOpen(null); load(); } }}>
         <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-2xl">
-          {open?.kind === "video" && <VideoPlayer item={open} settings={data.settings} onError={fail} />}
           {open?.kind === "practice" && <PracticeView id={open.id} onError={fail} />}
           {open?.kind === "final" && <FinalView id={open.id} onError={fail} />}
         </SheetContent>
@@ -140,76 +141,9 @@ const finalLine = (st: FinalStatus) =>
     : st.next_eligible_at ? `Next attempt ${dateTime(st.next_eligible_at)}`
     : `${st.remaining} of ${st.max_attempts} attempts left`;
 
-/* ---------- Video player ---------- */
-
-function VideoPlayer({ item, settings, onError }: { item: Extract<LearningItem, { kind: "video" }>; settings: LearningResponse["settings"]; onError: (e: unknown) => void }) {
-  const video = useRef<HTMLVideoElement>(null);
-  const [state, setState] = useState({ percent: item.progress.percent, completed: item.progress.completed });
-  const lastSent = useRef(0);
-  const url = `/api/student/learning/videos/${item.id}/progress`;
-
-  const report = useCallback(async (event: string) => {
-    const el = video.current;
-    if (!el) return;
-    lastSent.current = Date.now();
-    try {
-      const r = await studentFetch<VideoProgressResult>(url, json({ position: el.currentTime, event }));
-      setState({ percent: r.percent, completed: r.completed });
-      if (r.just_completed) toast.success(r.points_awarded ? `Video completed! +${r.points_awarded} points` : "Video completed!");
-    } catch (e) { onError(e); }
-  }, [url, onError]);
-
-  // Heartbeat every 10 seconds while playing; also on pause, seek and end. The server credits watch
-  // time from these, so jumping ahead doesn't count as watching.
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      const el = video.current;
-      if (el && !el.paused && Date.now() - lastSent.current > 9000) void report("timeupdate");
-    }, 1000);
-    return () => { window.clearInterval(id); if (video.current) void report("pause"); };
-  }, [report]);
-
-  const onLoaded = () => {
-    const el = video.current;
-    // Resume where the student stopped (unless they had nearly finished).
-    if (el && item.progress.position > 5 && item.progress.position < item.duration_seconds - 5) el.currentTime = item.progress.position;
-    void report("seek");
-  };
-
-  return (
-    <div className="space-y-4">
-      <div>
-        <SheetTitle className="text-xl font-bold text-slate-900">{item.title}</SheetTitle>
-        <SheetDescription className="text-sm text-slate-500">Week {item.week} · {item.module} · {fmt(item.duration_seconds)}</SheetDescription>
-      </div>
-      {item.stream_url ? (
-        <video
-          ref={video} controls controlsList="nodownload" preload="metadata" playsInline
-          poster={item.thumbnail_url ? media(item.thumbnail_url) : undefined}
-          src={media(item.stream_url)} className="aspect-video w-full rounded-xl bg-black"
-          onLoadedMetadata={onLoaded} onPlay={() => void report("play")} onPause={() => void report("pause")}
-          onSeeked={() => void report("seek")} onEnded={() => void report("ended")}
-          onContextMenu={(e) => e.preventDefault()}
-        />
-      ) : <p className="rounded-xl bg-slate-100 p-6 text-center text-sm text-slate-500">This video isn't available yet.</p>}
-      <div className="rounded-xl border border-slate-200 bg-white p-4">
-        <div className="flex items-center justify-between text-sm">
-          <span className="font-semibold text-slate-800">{state.completed ? "Completed" : "Your progress"}</span>
-          <span className={cn("font-semibold", state.completed ? "text-emerald-700" : "text-primary")}>{state.percent}% watched</span>
-        </div>
-        <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-100"><div className={cn("h-full rounded-full transition-all", state.completed ? "bg-emerald-500" : "bg-primary")} style={{ width: `${state.percent}%` }} /></div>
-        <p className="mt-2 text-xs text-slate-500">
-          {state.completed ? "Well done — you've completed this video." : `Watch ${settings.video_watch_percent}% to complete it and earn ${settings.video_points} points. Your place is saved automatically.`}
-        </p>
-      </div>
-      {item.description && <p className="whitespace-pre-line text-sm text-slate-700">{item.description}</p>}
-    </div>
-  );
-}
-
 /* ---------- Practice MCQ ---------- */
 
-function PracticeView({ id, onError }: { id: string; onError: (e: unknown) => void }) {
+export function PracticeView({ id, onError }: { id: string; onError: (e: unknown) => void }) {
   const [test, setTest] = useState<PracticeAssessment | null>(null);
   useEffect(() => { studentFetch<PracticeAssessment>(`/api/student/learning/assessments/${id}`).then(setTest).catch(onError); }, [id, onError]);
   if (!test) return <p className="flex items-center gap-2 text-slate-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading questions...<SheetTitle className="sr-only">Practice MCQ</SheetTitle></p>;
@@ -316,7 +250,7 @@ function useCountdown(target: string | null, serverTime: string | null) {
   return { left, text: `${h}h ${String(m).padStart(2, "0")}m ${String(s).padStart(2, "0")}s` };
 }
 
-function FinalView({ id, onError }: { id: string; onError: (e: unknown) => void }) {
+export function FinalView({ id, onError }: { id: string; onError: (e: unknown) => void }) {
   const [test, setTest] = useState<FinalAssessment | null>(null);
   const [attempt, setAttempt] = useState<FinalAttempt | null>(null);
   const [answers, setAnswers] = useState<Record<string, number>>({});

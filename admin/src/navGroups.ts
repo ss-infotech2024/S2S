@@ -1,7 +1,7 @@
 // Sidebar groups. Every page in `nav` (resources.ts) appears exactly once; routes are unchanged.
 import {
   Award, BookOpen, BriefcaseBusiness, Building2, CalendarCheck, ClipboardCheck, ClipboardList, FileText, Film, ListTodo, ChartColumn,
-  GraduationCap, Images, Inbox, LayoutDashboard, LayoutTemplate, ListChecks, MessageSquareQuote, MonitorPlay,
+  GraduationCap, Images, Inbox, LayoutDashboard, LayoutTemplate, ListChecks, MessageSquareQuote, MessagesSquare, MonitorPlay,
   Newspaper, Plane, School, Settings, SlidersHorizontal, Trophy, UserCheck, UserCog, Users, UsersRound, type LucideIcon,
 } from "lucide-react";
 import { nav } from "./resources";
@@ -36,6 +36,7 @@ export const navGroups: NavGroup[] = [
       item("course-tasks", ListChecks, "Curriculum & Tasks"),
       item("videos", Film, "Video Management"),
       item("mcqs", ListTodo, "MCQ Management"),
+      item("video-comments", MessagesSquare, "Video Comments"),
       item("assignments", ClipboardList, "Lesson Assignments"),
     ],
   },

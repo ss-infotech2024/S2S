@@ -1,10 +1,12 @@
 // Video Management — learning videos per course, organised as Week → Module → sequence. Videos and MCQ
 // assessments share one ordered sequence per module (reorder with the arrows); files are streamed to the
-// API with upload progress, validated there, and stored outside MongoDB.
+// API with upload progress, validated there, and stored outside MongoDB. Each video also has its own
+// resources (VideoResources) and a student discussion (moderated on the Video Comments page).
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { ArrowDown, ArrowUp, CheckCircle2, CircleDashed, ClipboardList, Film, GraduationCap, ImageIcon, Pencil, Plus, Trash2, UploadCloud } from "lucide-react";
+import { ArrowDown, ArrowUp, CheckCircle2, CircleDashed, ClipboardList, Film, GraduationCap, ImageIcon, MessagesSquare, Paperclip, Pencil, Plus, Trash2, UploadCloud } from "lucide-react";
 import { listRows, listLearning, saveVideo, deleteVideo, saveAssessment, reorderLearning, uploadLearningFile, apiUrl, Row, LearningItem } from "./store";
+import VideoResources from "./VideoResources";
 
 const VIDEO_TYPES = ["video/mp4", "video/webm"];
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"];
@@ -35,6 +37,7 @@ export default function VideoManagement() {
   const [courses, setCourses] = useState<Row[]>([]);
   const [items, setItems] = useState<LearningItem[] | null>(null);
   const [editing, setEditing] = useState<Row | null>(null);
+  const [resourcesFor, setResourcesFor] = useState<LearningItem | null>(null);
   const [toast, setToast] = useState("");
   const say = (m: string, ms = 3500) => { setToast(m); setTimeout(() => setToast(""), ms); };
   const courseId = params.get("course") ?? "";
@@ -76,7 +79,7 @@ export default function VideoManagement() {
     } catch (e) { say(e instanceof Error ? e.message : "Could not update", 6000); }
   };
   const remove = async (it: LearningItem) => {
-    if (!confirm(`Delete the video "${it.title}"? Its file and students' watch progress are removed. Points already earned stay in the history.`)) return;
+    if (!confirm(`Delete the video "${it.title}"? Its file, resources, comments and students' watch progress are removed. Points already earned stay in the history.`)) return;
     try { await deleteVideo(it.id); say("Video deleted"); load(); } catch (e) { say(e instanceof Error ? e.message : "Could not delete", 6000); }
   };
   const weekTitle = (n: number) => (course?.task_weeks ?? []).find((w: Row) => Number(w.number) === n)?.title ?? "";
@@ -89,7 +92,7 @@ export default function VideoManagement() {
           {courses.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
         </select>
         <Link className="btn" to={`/mcqs?course=${courseId}`}>MCQ Management</Link>
-        <button className="primary" disabled={!courseId} onClick={() => setEditing({ course_id: courseId, week: 1, module: "", title: "", description: "", duration_seconds: 0, published: false })}>
+        <button className="primary" disabled={!courseId} onClick={() => setEditing({ course_id: courseId, week: 1, module: "", title: "", description: "", duration_seconds: 0, published: false, comments_enabled: true })}>
           <Plus size={15} aria-hidden="true" /> Add video
         </button>
       </header>
@@ -130,6 +133,8 @@ export default function VideoManagement() {
                         <button onClick={() => togglePublish(it)}>{it.published ? "Unpublish" : "Publish"}</button>
                         {it.kind === "video"
                           ? <>
+                              <button onClick={() => setResourcesFor(it)} aria-label={`Resources for ${it.title}`}><Paperclip size={14} /> Resources</button>
+                              <Link className="btn" to={`/video-comments?course=${courseId}&video=${it.id}`} aria-label={`Comments on ${it.title}`}><MessagesSquare size={14} /></Link>
                               <button onClick={() => setEditing(it)} aria-label={`Edit ${it.title}`}><Pencil size={14} /> Edit</button>
                               <button className="danger" onClick={() => remove(it)} aria-label={`Delete ${it.title}`}><Trash2 size={14} /></button>
                             </>
@@ -154,6 +159,7 @@ export default function VideoManagement() {
           onDone={() => { setEditing(null); load(); }}
         />
       )}
+      {resourcesFor && <VideoResources video={resourcesFor} onClose={() => setResourcesFor(null)} />}
       {toast && <div className="toast" role="status">{toast}</div>}
     </>
   );
@@ -276,6 +282,8 @@ function VideoForm({ row, weeks, modules, onClose, onSaved, onDone }: {
         </fieldset>
 
         <label className="check"><input type="checkbox" checked={!!v.published} onChange={(e) => set("published", e.target.checked)} />Published (visible to assigned students)</label>
+        <label className="check"><input type="checkbox" checked={v.comments_enabled !== false} onChange={(e) => set("comments_enabled", e.target.checked)} />Allow student comments on this video</label>
+        {!row.id && <p className="crm-none">After saving, use “Resources” on the video to attach notes, slides and links.</p>}
         {err && <b className="ferr">{err}</b>}
         <div className="row">
           <button type="button" onClick={() => { videoUp.abort?.(); thumbUp.abort?.(); onClose(); }}>{busy ? "Cancel upload" : "Cancel"}</button>

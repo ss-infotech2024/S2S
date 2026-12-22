@@ -30,6 +30,7 @@ export const nav: { to: string; label: string; keys?: string[] }[] = [
   { to: "course-tasks", label: "Course Tasks" },
   { to: "videos", label: "Video Management" },
   { to: "mcqs", label: "MCQ Management" },
+  { to: "video-comments", label: "Video Comments" },
   { to: "assessment-results", label: "Assessment Results" },
   { to: "task-reviews", label: "Task Reviews" },
   { to: "weekly-verification", label: "Weekly Verification" },

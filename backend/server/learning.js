@@ -9,6 +9,7 @@
 //  - Final MCQs: at most 3 attempts, 24 hours apart (server time), random question and option order,
 //    answers graded on the server; correct answers are only revealed once the assessment is finished.
 //  - All points go through student_points_transactions with a unique key, so nothing is counted twice.
+//  - Resources, comments and moderation for each video live in videoCommunity.js (same access gate).
 import crypto from "node:crypto";
 import { StorageError, parseRange } from "./storage.js";
 
@@ -48,6 +49,7 @@ function normalizeVideo(body, existing = null) {
     duration_seconds: int(body.duration_seconds ?? existing?.duration_seconds, 0, 36000, 0),
     order: Number.isFinite(Number(body.order)) ? Number(body.order) : existing?.order ?? Date.now(),
     published: body.published === undefined ? existing?.published === true : body.published === true,
+    comments_enabled: body.comments_enabled === undefined ? existing?.comments_enabled !== false : body.comments_enabled !== false,
   };
   if (!v.title) return { error: "Enter a video title." };
   if (v.published && !(existing?.file || body.file)) return { error: "Upload the video file before publishing it." };
@@ -92,6 +94,8 @@ function normalizeAssessment(body, existing = null, settings) {
 
 export function createLearning({ collections, send, readBody, isObject, isAdmin, getSessionStudent, assignedCourseIds, getSettings, addPoints, storage }) {
   const { learning_videos: videos, video_progress: progress, mcq_assessments: assessments, mcq_answers: answers, final_attempts: finals } = collections;
+  /** Set by other modules: videoDeleted(videoId) removes what hangs off a video (resources, comments). */
+  const hooks = {};
 
   async function setup() {
     await Promise.all([
@@ -159,7 +163,24 @@ export function createLearning({ collections, send, readBody, isObject, isAdmin,
     return { locked: lockedItems(items, new Set(done.map(d => d.video_id)), settings).has(itemId) };
   }
 
-  const finalRules = settings => ({ max: settings.learning.final_max_attempts, gapMs: settings.learning.final_gap_hours * HOUR });
+  /**
+   * The published video if this student may open it right now (assigned course, not locked by the
+   * sequence). Otherwise the 401/403/404 response is sent and null returned. Resources and comments
+   * use the same gate as the video itself.
+   */
+  async function studentVideo(req, res, videoId) {
+    const video = isId(videoId) ? await videos.findOne({ id: videoId, published: true }) : null;
+    if (!video) { send(res, 404, { error: "Video not found" }); return null; }
+    const student = await studentAccess(req, res, video.course_id);
+    if (!student) return null;
+    if ((await itemGate(student, video.course_id, video.id, await getSettings())).locked) {
+      send(res, 403, { error: "Finish the previous video first." });
+      return null;
+    }
+    return { student, video };
+  }
+
+  const finalRules = settings =>({ max: settings.learning.final_max_attempts, gapMs: settings.learning.final_gap_hours * HOUR });
 
   /** Attempts summary for one student and final assessment (server time decides eligibility). */
   function finalStatus(attempts, settings, now = Date.now()) {
@@ -216,9 +237,74 @@ export function createLearning({ collections, send, readBody, isObject, isAdmin,
 
   /* ----- Views ----- */
 
+  /**
+   * A course's published sequence as this student sees it: every item in order with progress and lock
+   * state (shared by the course "Videos" tab and the single-video page).
+   */
+  async function studentSequence(student, courseId) {
+    const [course, items, settings, prog, practice, attempts, pts] = await Promise.all([
+      collections.courses.findOne({ id: courseId }, { projection: { id: 1, title: 1, task_weeks: 1 } }),
+      courseItems(courseId),
+      getSettings(),
+      progress.find({ studentId: student.studentId, course_id: courseId }).toArray(),
+      answers.aggregate([
+        { $match: { studentId: student.studentId, course_id: courseId } },
+        { $group: { _id: { a: "$assessment_id", q: "$question_id" }, correct: { $max: "$correct" }, tries: { $sum: 1 } } },
+      ]).toArray(),
+      finals.find({ studentId: student.studentId, course_id: courseId }, { projection: { answers: 0 } }).toArray(),
+      collections.student_points_transactions.aggregate([
+        { $match: { studentId: student.studentId, course_id: courseId, kind: { $in: ["video_completed", "mcq_practice_correct", "mcq_final_correct"] } } },
+        { $group: { _id: null, points: { $sum: "$points" } } },
+      ]).toArray(),
+    ]);
+    const progByVideo = new Map(prog.map(p => [p.video_id, p]));
+    const done = new Set(prog.filter(p => p.completed).map(p => p.video_id));
+    const locked = lockedItems(items, done, settings);
+    const views = items.map(it => {
+      const doc = it.doc;
+      let view;
+      if (it.kind === "video") {
+        const p = progByVideo.get(doc.id);
+        view = {
+          kind: "video", id: doc.id, title: doc.title, description: doc.description, duration_seconds: doc.duration_seconds,
+          thumbnail_url: doc.thumbnail ? fileUrl(doc, "thumbnail") : null, stream_url: doc.file ? fileUrl(doc, "stream") : null,
+          comments_enabled: doc.comments_enabled !== false,
+          progress: { position: p?.position ?? 0, percent: p?.percent ?? 0, completed: !!p?.completed, completed_at: p?.completed_at ?? null, points_awarded: p?.points_awarded ?? 0 },
+        };
+      } else if (it.kind === "practice") {
+        const mine = practice.filter(x => x._id.a === doc.id);
+        view = {
+          kind: "practice", id: doc.id, title: doc.title, description: doc.description, question_count: doc.questions.length,
+          progress: { answered: mine.length, correct: mine.filter(x => x.correct).length },
+        };
+      } else {
+        const mine = attempts.filter(x => x.assessment_id === doc.id);
+        view = {
+          kind: "final", id: doc.id, title: doc.title, description: doc.description,
+          question_count: doc.final.question_count || doc.questions.length, pass_percent: doc.final.pass_percent,
+          status: finalStatus(mine, settings),
+        };
+      }
+      return { ...view, week: doc.week, module: doc.module, locked: locked.has(doc.id) };
+    });
+    const vids = views.filter(v => v.kind === "video");
+    const completed = vids.filter(v => v.progress.completed).length;
+    return {
+      course: { id: courseId, title: course?.title ?? "" },
+      weekTitle: n => (course?.task_weeks ?? []).find(w => Number(w.number) === n)?.title ?? "",
+      settings: {
+        video_points: settings.learning.video_points, video_watch_percent: settings.learning.video_watch_percent, video_mandatory: settings.learning.video_mandatory,
+        practice_points: settings.learning.practice_points, final_points_per_correct: settings.learning.final_points_per_correct,
+        final_max_attempts: settings.learning.final_max_attempts, final_gap_hours: settings.learning.final_gap_hours,
+      },
+      summary: { videos_total: vids.length, videos_completed: completed, percent: vids.length ? Math.round((completed / vids.length) * 100) : 0, points: pts[0]?.points ?? 0 },
+      views,
+    };
+  }
+
   const videoAdminView = v => ({
     id: v.id, kind: "video", course_id: v.course_id, week: v.week, module: v.module, order: v.order, title: v.title,
-    description: v.description, duration_seconds: v.duration_seconds, published: v.published,
+    description: v.description, duration_seconds: v.duration_seconds, published: v.published, comments_enabled: v.comments_enabled !== false,
     file: v.file ? { size: v.file.size, mime: v.file.mime, original_name: v.file.original_name, uploaded_at: v.file.uploaded_at } : null,
     stream_url: v.file ? fileUrl(v, "stream") : null,
     thumbnail_url: v.thumbnail ? fileUrl(v, "thumbnail") : null,
@@ -280,70 +366,51 @@ export function createLearning({ collections, send, readBody, isObject, isAdmin,
     if (a === "student" && b === "courses" && c && d === "learning" && parts.length === 6 && method === "GET") {
       const student = await studentAccess(req, res, c);
       if (!student) return true;
-      const [course, items, settings, prog, practice, attempts, pts] = await Promise.all([
-        collections.courses.findOne({ id: c }, { projection: { id: 1, title: 1, task_weeks: 1 } }),
-        courseItems(c),
-        getSettings(),
-        progress.find({ studentId: student.studentId, course_id: c }).toArray(),
-        answers.aggregate([
-          { $match: { studentId: student.studentId, course_id: c } },
-          { $group: { _id: { a: "$assessment_id", q: "$question_id" }, correct: { $max: "$correct" }, tries: { $sum: 1 } } },
-        ]).toArray(),
-        finals.find({ studentId: student.studentId, course_id: c }, { projection: { answers: 0 } }).toArray(),
-        collections.student_points_transactions.aggregate([
-          { $match: { studentId: student.studentId, course_id: c, kind: { $in: ["video_completed", "mcq_practice_correct", "mcq_final_correct"] } } },
-          { $group: { _id: null, points: { $sum: "$points" } } },
-        ]).toArray(),
-      ]);
-      const progByVideo = new Map(prog.map(p => [p.video_id, p]));
-      const done = new Set(prog.filter(p => p.completed).map(p => p.video_id));
-      const locked = lockedItems(items, done, settings);
+      const seq = await studentSequence(student, c);
       const weeks = new Map();
-      for (const it of items) {
-        const doc = it.doc;
-        if (!weeks.has(doc.week)) weeks.set(doc.week, new Map());
-        const mods = weeks.get(doc.week);
-        if (!mods.has(doc.module)) mods.set(doc.module, []);
-        let view;
-        if (it.kind === "video") {
-          const p = progByVideo.get(doc.id);
-          view = {
-            kind: "video", id: doc.id, title: doc.title, description: doc.description, duration_seconds: doc.duration_seconds,
-            thumbnail_url: doc.thumbnail ? fileUrl(doc, "thumbnail") : null, stream_url: doc.file ? fileUrl(doc, "stream") : null,
-            progress: { position: p?.position ?? 0, percent: p?.percent ?? 0, completed: !!p?.completed, completed_at: p?.completed_at ?? null, points_awarded: p?.points_awarded ?? 0 },
-          };
-        } else if (it.kind === "practice") {
-          const mine = practice.filter(x => x._id.a === doc.id);
-          view = {
-            kind: "practice", id: doc.id, title: doc.title, description: doc.description, question_count: doc.questions.length,
-            progress: { answered: mine.length, correct: mine.filter(x => x.correct).length },
-          };
-        } else {
-          const mine = attempts.filter(x => x.assessment_id === doc.id);
-          view = {
-            kind: "final", id: doc.id, title: doc.title, description: doc.description,
-            question_count: doc.final.question_count || doc.questions.length, pass_percent: doc.final.pass_percent,
-            status: finalStatus(mine, settings),
-          };
-        }
-        mods.get(doc.module).push({ ...view, week: doc.week, module: doc.module, locked: locked.has(doc.id) });
+      for (const view of seq.views) {
+        if (!weeks.has(view.week)) weeks.set(view.week, new Map());
+        const mods = weeks.get(view.week);
+        if (!mods.has(view.module)) mods.set(view.module, []);
+        mods.get(view.module).push(view);
       }
-      const vids = items.filter(i => i.kind === "video");
-      const weekTitle = n => (course?.task_weeks ?? []).find(w => Number(w.number) === n)?.title ?? "";
       return send(res, 200, {
-        course: { id: c, title: course?.title ?? "" },
-        settings: {
-          video_points: settings.learning.video_points, video_watch_percent: settings.learning.video_watch_percent, video_mandatory: settings.learning.video_mandatory,
-          practice_points: settings.learning.practice_points, final_points_per_correct: settings.learning.final_points_per_correct,
-          final_max_attempts: settings.learning.final_max_attempts, final_gap_hours: settings.learning.final_gap_hours,
-        },
-        summary: {
-          videos_total: vids.length,
-          videos_completed: vids.filter(v => done.has(v.doc.id)).length,
-          percent: vids.length ? Math.round((vids.filter(v => done.has(v.doc.id)).length / vids.length) * 100) : 0,
-          points: pts[0]?.points ?? 0,
-        },
-        weeks: [...weeks.entries()].map(([week, mods]) => ({ week, title: weekTitle(week), modules: [...mods.entries()].map(([name, list]) => ({ name, items: list })) })),
+        course: seq.course,
+        settings: seq.settings,
+        summary: seq.summary,
+        weeks: [...weeks.entries()].map(([week, mods]) => ({ week, title: seq.weekTitle(week), modules: [...mods.entries()].map(([name, list]) => ({ name, items: list })) })),
+      }), true;
+    }
+
+    // GET /api/student/learning/videos/:id — the video page: details, progress and its place in the course sequence
+    if (a === "student" && b === "learning" && c === "videos" && isId(d) && parts.length === 6 && method === "GET") {
+      const video = await videos.findOne({ id: d, published: true }, { projection: { id: 1, course_id: 1 } });
+      if (!video) return send(res, 404, { error: "Video not found" }), true;
+      const student = await studentAccess(req, res, video.course_id);
+      if (!student) return true;
+      const seq = await studentSequence(student, video.course_id);
+      const index = seq.views.findIndex(v => v.id === d);
+      const current = seq.views[index];
+      // The playlist is a light version of every item (no descriptions), for the "Up next" list.
+      const brief = v => v && ({
+        kind: v.kind, id: v.id, title: v.title, week: v.week, module: v.module, locked: v.locked,
+        ...(v.kind === "video"
+          ? { duration_seconds: v.duration_seconds, thumbnail_url: v.thumbnail_url, completed: v.progress.completed, percent: v.progress.percent }
+          : v.kind === "practice"
+            ? { question_count: v.question_count, completed: v.question_count > 0 && v.progress.correct === v.question_count }
+            : { question_count: v.question_count, completed: v.status.passed }),
+      });
+      return send(res, 200, {
+        course: seq.course,
+        week: { number: current.week, title: seq.weekTitle(current.week) },
+        module: current.module,
+        settings: seq.settings,
+        summary: seq.summary,
+        // A locked video is described but not playable until the earlier videos are watched.
+        video: current.locked ? { ...current, stream_url: null } : current,
+        prev: brief(seq.views[index - 1]) ?? null,
+        next: brief(seq.views[index + 1]) ?? null,
+        playlist: seq.views.map(brief),
       }), true;
     }
 
@@ -641,6 +708,7 @@ export function createLearning({ collections, send, readBody, isObject, isAdmin,
           video.file && storage.remove(video.file.key),
           video.thumbnail && storage.remove(video.thumbnail.key),
           progress.deleteMany({ video_id: d }),
+          hooks.videoDeleted?.(d),
         ]);
         return send(res, 204), true;
       }
@@ -784,5 +852,5 @@ export function createLearning({ collections, send, readBody, isObject, isAdmin,
     return false;
   }
 
-  return { setup, handle, requirementsFor };
+  return { setup, handle, requirementsFor, studentVideo, hooks };
 }

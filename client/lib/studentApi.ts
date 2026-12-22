@@ -378,3 +378,36 @@ export type FinalResult = {
   status: FinalStatus;
 };
 export type VideoProgressResult = { position: number; watched_seconds: number; percent: number; completed: boolean; completed_at: string | null; just_completed: boolean; points_awarded: number; required_percent: number };
+
+/* ---------- Video page: details, resources and comments ---------- */
+export type VideoItem = Extract<LearningItem, { kind: "video" }> & { comments_enabled: boolean };
+export type PlaylistItem = {
+  kind: "video" | "practice" | "final"; id: string; title: string; week: number; module: string; locked: boolean; completed: boolean;
+  duration_seconds?: number; thumbnail_url?: string | null; percent?: number; question_count?: number;
+};
+export type VideoPageResponse = {
+  course: { id: string; title: string };
+  week: { number: number; title: string };
+  module: string;
+  settings: LearningResponse["settings"];
+  summary: LearningResponse["summary"];
+  video: VideoItem;
+  prev: PlaylistItem | null;
+  next: PlaylistItem | null;
+  playlist: PlaylistItem[];
+};
+export type VideoResourceType = "pdf" | "ppt" | "doc" | "excel" | "zip" | "image" | "website" | "github" | "docs" | "other";
+export type VideoResource = {
+  id: string; video_id: string; title: string; description: string; type: VideoResourceType; type_label: string;
+  source: "file" | "link"; order: number; url: string | null; preview: "pdf" | "image" | null;
+  file: { name: string; size: number; ext: string; mime: string; uploaded_at: string } | null; file_url: string | null;
+};
+export type VideoComment = {
+  id: string; parent_id: string | null; body: string; deleted: boolean; created_at: string; edited_at: string | null;
+  like_count: number; reply_count: number; liked: boolean; mine: boolean;
+  author: { name: string; initials: string; role: string } | null;
+};
+export type CommentsPage = { total: number; items: VideoComment[]; next_offset: number | null; enabled?: boolean };
+export const resourceFileUrl = (r: VideoResource, download = false) => `${API}${r.file_url}${download ? "&download=1" : ""}`;
+export const videoPagePath = (courseId: string, videoId: string) =>
+  `/student-dashboard/courses/${encodeURIComponent(courseId)}/videos/${encodeURIComponent(videoId)}`;
