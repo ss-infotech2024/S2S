@@ -640,9 +640,23 @@ async function start() {
     }
 
     // This process is API-only (the website and admin panel are deployed separately), so the root URL
-    // and /api/health answer with a status payload for browsers and the host's health checks.
-    if ((req.method === "GET" || req.method === "HEAD") && (url.pathname === "/" || url.pathname === "/api/health")) {
-      return send(res, 200, { status: "ok", service: "s2s-api" });
+    // and the health paths answer with a status payload for browsers and the host's health checks.
+    if (
+      (req.method === "GET" || req.method === "HEAD") &&
+      (url.pathname === "/" || url.pathname === "/health" || url.pathname === "/api/health")
+    ) {
+      let dbStatus = "connected";
+      try {
+        await database.command({ ping: 1 });
+      } catch {
+        dbStatus = "disconnected";
+      }
+      return send(res, dbStatus === "connected" ? 200 : 503, {
+        status: dbStatus === "connected" ? "ok" : "degraded",
+        service: "s2s-api",
+        database: dbStatus,
+        uptimeSeconds: Math.round(process.uptime())
+      });
     }
 
     try {
